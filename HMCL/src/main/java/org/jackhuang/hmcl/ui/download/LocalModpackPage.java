@@ -12,7 +12,7 @@ import javafx.collections.transformation.FilteredList;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.game.HMCLGameRepository;
 import org.jackhuang.hmcl.game.ManuallyCreatedModpackException;
-import org.jackhuang.hmcl.game.ModpackHelper;
+import org.jackhuang.hmcl.application.ModpackApplication;
 import org.jackhuang.hmcl.modpack.Modpack;
 import org.jackhuang.hmcl.modpack.ModpackFile;
 import org.jackhuang.hmcl.modpack.ModpackManifest;
@@ -75,7 +75,7 @@ public final class LocalModpackPage extends ModpackPage {
                 } else {
                     txtModpackName.getValidators().setAll(
                             new RequiredValidator(),
-                            new Validator(i18n("install.new_game.already_exists"), str -> !ModpackHelper.isExternalGameNameConflicts(str)
+                            new Validator(i18n("install.new_game.already_exists"), str -> !ModpackApplication.isExternalGameNameConflicts(str)
                                     && GameDirectoryManager.getGameDirectories().stream()
                                     .noneMatch(existingProfile ->
                                             str.equals(GameDirectoryManager.getGameDirectoryCustomName(existingProfile)))),
@@ -104,7 +104,7 @@ public final class LocalModpackPage extends ModpackPage {
         }
 
         showSpinner();
-        Task.supplyAsync(() -> ModpackHelper.readModpackManifest(selectedFile))
+        Task.supplyAsync(() -> ModpackApplication.readModpackManifest(selectedFile))
                 .whenCompleteAsync(Schedulers.javafx(), (manifest, exception) -> {
                     if (exception instanceof ManuallyCreatedModpackException) {
                         hideSpinner();

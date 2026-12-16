@@ -22,7 +22,7 @@ import javafx.scene.image.ImageView;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.text.TextFlow;
-import org.jackhuang.hmcl.game.LauncherHelper;
+import org.jackhuang.hmcl.application.GameLaunchApplication;
 import org.jackhuang.hmcl.setting.GameDirectoryManager;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.task.Task;
@@ -190,7 +190,7 @@ public class TerracottaControllerPage extends StackPane {
                 host.setSubtitle(i18n("terracotta.status.waiting.host.desc"));
                 host.setTrailingIcon(SVG.ARROW_FORWARD, ICON_SIZE);
                 host.setOnAction(event -> {
-                    if (LauncherHelper.countMangedProcesses() >= 1) {
+                    if (GameLaunchApplication.countManagedProcesses() >= 1) {
                         TerracottaState.HostScanning s1 = TerracottaManager.setScanning();
                         if (s1 != null) {
                             UI_STATE.set(s1);

@@ -14,7 +14,7 @@ import javafx.scene.shape.SVGPath;
 import javafx.stage.FileChooser;
 import org.glavo.url.WebURL;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.ModpackHelper;
+import org.jackhuang.hmcl.application.ModpackApplication;
 import org.jackhuang.hmcl.modpack.server.ServerModpackManifest;
 import org.jackhuang.hmcl.task.FileDownloadTask;
 import org.jackhuang.hmcl.task.GetTask;
@@ -63,7 +63,7 @@ public final class ModpackSelectionPage extends VBox implements WizardPage {
             Platform.runLater(controller::onNext);
         }
 
-        FXUtils.applyDragListener(this, ModpackHelper::isFileModpackByExtension, modpacks -> {
+        FXUtils.applyDragListener(this, ModpackApplication::isFileModpackByExtension, modpacks -> {
             Path modpack = modpacks.get(0);
             controller.getSettings().put(MODPACK_FILE, modpack);
             controller.onNext();

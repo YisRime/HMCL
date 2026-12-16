@@ -6,6 +6,8 @@ import com.jfoenix.controls.JFXButton;
 import javafx.application.Platform;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.addon.RemoteAddon;
+import org.jackhuang.hmcl.application.GameLaunchApplication;
+import org.jackhuang.hmcl.application.GameLaunchApplication.Options;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorAccount;
 import org.jackhuang.hmcl.download.DefaultDependencyManager;
@@ -25,6 +27,7 @@ import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
+import org.jackhuang.hmcl.ui.JavaFXLaunchInteraction;
 import org.jackhuang.hmcl.ui.account.CreateAccountPane;
 import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
@@ -292,8 +295,9 @@ public final class Instances {
         }
     }
 
+    /// Prompts for a script destination and invokes the launch application with the supplied options.
     @SafeVarargs
-    public static void generateLaunchScript(HMCLGameInstance gameInstance, Consumer<LauncherHelper>... injecters) {
+    public static void generateLaunchScript(HMCLGameInstance gameInstance, Consumer<Options>... injecters) {
         ensureSelectedAccount(account -> {
             Path runDirectory = gameInstance.getRunDirectory();
             FileChooser chooser = new FileChooser();
@@ -309,18 +313,18 @@ public final class Instances {
                     ? new FileChooser.ExtensionFilter(i18n("extension.bat"), "*.bat")
                     : new FileChooser.ExtensionFilter(i18n("extension.sh"), "*.sh"));
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(i18n("extension.ps1"), "*.ps1"));
-            Path file = Controllers.showSaveDialog(chooser);
+            @Nullable Path file = Controllers.showSaveDialog(chooser);
             if (file != null) {
                 if (!isValidScriptExtension(FileUtils.getExtension(file))) {
                     String defaultExt = getDefaultScriptExtension();
                     file = file.resolveSibling(file.getFileName().toString() + "." + defaultExt);
                 }
 
-                LauncherHelper launcherHelper = new LauncherHelper(gameInstance, account);
-                for (Consumer<LauncherHelper> injecter : injecters) {
-                    injecter.accept(launcherHelper);
+                Options options = new Options();
+                for (Consumer<Options> injecter : injecters) {
+                    injecter.accept(options);
                 }
-                launcherHelper.makeLaunchScript(file);
+                GameLaunchApplication.makeLaunchScript(gameInstance, account, file, options, new JavaFXLaunchInteraction());
             }
         });
     }
@@ -346,9 +350,9 @@ public final class Instances {
     /// attempted.
     ///
     /// @param gameInstance the instance to launch, or `null` when no instance is available
-    /// @param injecters callbacks that configure the launcher before launch
+    /// @param injecters callbacks that configure application options before launch
     @SafeVarargs
-    public static void launch(@Nullable HMCLGameInstance gameInstance, Consumer<LauncherHelper>... injecters) {
+    public static void launch(@Nullable HMCLGameInstance gameInstance, Consumer<Options>... injecters) {
         if (gameInstance == null) {
             JFXButton gotoDownload = new JFXButton(i18n("instance.empty.launch.goto_download"));
             gotoDownload.getStyleClass().add("dialog-accept");
@@ -362,16 +366,17 @@ public final class Instances {
         }
 
         ensureSelectedAccount(account -> {
-            LauncherHelper launcherHelper = new LauncherHelper(gameInstance, account);
-            for (Consumer<LauncherHelper> injecter : injecters) {
-                injecter.accept(launcherHelper);
+            Options options = new Options();
+            for (Consumer<Options> injecter : injecters) {
+                injecter.accept(options);
             }
-            launcherHelper.launch();
+            GameLaunchApplication.launch(gameInstance, account, options, new JavaFXLaunchInteraction());
         });
     }
 
+    /// Starts a launch with live logs and the launcher kept visible.
     public static void testGame(HMCLGameInstance gameInstance) {
-        launch(gameInstance, LauncherHelper::setTestMode);
+        launch(gameInstance, Options::setTestMode);
     }
 
     public static void launchAndEnterWorld(HMCLGameInstance gameInstance, String worldFolderName) {
