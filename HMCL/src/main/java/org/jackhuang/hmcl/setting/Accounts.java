@@ -3,12 +3,6 @@
 package org.jackhuang.hmcl.setting;
 
 import com.google.gson.JsonObject;
-import javafx.beans.InvalidationListener;
-import javafx.beans.Observable;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.collections.ListChangeListener;
-import javafx.collections.ObservableList;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.auth.*;
 import org.jackhuang.hmcl.auth.authlibinjector.*;
@@ -23,6 +17,8 @@ import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.io.JarUtils;
 import org.jackhuang.hmcl.util.skin.InvalidSkinException;
+import org.jackhuang.hmcl.util.state.State;
+import org.jetbrains.annotations.Unmodifiable;
 import org.jetbrains.annotations.Nullable;
 
 import javax.net.ssl.SSLException;
@@ -31,9 +27,7 @@ import java.nio.file.Paths;
 import java.util.*;
 
 import static java.util.stream.Collectors.toList;
-import static javafx.collections.FXCollections.observableArrayList;
 import static org.jackhuang.hmcl.setting.SettingsManager.*;
-import static org.jackhuang.hmcl.ui.FXUtils.onInvalidating;
 import static org.jackhuang.hmcl.util.Lang.mapOf;
 import static org.jackhuang.hmcl.util.Pair.pair;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -99,8 +93,8 @@ public final class Accounts {
             throw new IllegalArgumentException("Failed to determine account type: " + account);
     }
 
-    private static final ObservableList<Account> accounts = observableArrayList(account -> new Observable[]{account});
-    private static final ObjectProperty<Account> selectedAccount = new SimpleObjectProperty<>(Accounts.class, "selectedAccount");
+    /// Neutral owner of account order, selection and entry-content subscriptions.
+    private static final AccountRegistry registry = new AccountRegistry();
 
     /**
      * True if {@link #init()} hasn't been called.
@@ -172,7 +166,7 @@ public final class Accounts {
         ArrayList<JsonObject> portableMetadata = new ArrayList<>();
         LinkedHashMap<AccountID, JsonObject> portablePrivateData = new LinkedHashMap<>();
 
-        for (Account account : accounts) {
+        for (Account account : getAccounts()) {
             SerializedAccount serialized = serializeAccount(account);
             if (account.isPortable()) {
                 portableMetadata.add(serialized.metadata());
@@ -247,7 +241,8 @@ public final class Accounts {
         }
     }
 
-    private static Account parseAccount(JsonObject record, boolean portable) {
+    /// Parses a stored entry, logging and ignoring malformed or unsupported records.
+    private static @Nullable Account parseAccount(JsonObject record, boolean portable) {
         AccountFactory<?> factory = type2factory.get(JsonUtils.getString(record, "type"));
         if (factory == null) {
             LOG.warning("Unrecognized account type: " + describeAccountRecord(record));
@@ -295,12 +290,12 @@ public final class Accounts {
         }
 
         // load accounts
-        Account selected = null;
+        @Nullable Account selected = null;
         for (JsonObject record : getAccountMetadataRecords()) {
-            Account account = parseAccount(record, true);
+            @Nullable Account account = parseAccount(record, true);
             if (account != null) {
                 account.setPortable(true);
-                accounts.add(account);
+                registry.add(account);
                 if (JsonUtils.getBoolean(record, "selected", false)) {
                     selected = account;
                 }
@@ -308,15 +303,15 @@ public final class Accounts {
         }
 
         for (JsonObject record : getUserAccountMetadataRecords()) {
-            Account account = parseAccount(record, false);
+            @Nullable Account account = parseAccount(record, false);
             if (account != null) {
-                accounts.add(account);
+                registry.add(account);
             }
         }
 
-        AccountID selectedAccountID = settings().selectedAccountProperty().get();
+        @Nullable AccountID selectedAccountID = settings().selectedAccountProperty().get();
         if (selected == null && selectedAccountID != null) {
-            for (Account account : accounts) {
+            for (Account account : getAccounts()) {
                 if (account.getAccountID().equals(selectedAccountID)) {
                     selected = account;
                     break;
@@ -324,78 +319,20 @@ public final class Accounts {
             }
         }
 
-        if (selected == null && !accounts.isEmpty()) {
-            selected = accounts.get(0);
-        }
-
-        if (!SettingsManager.isUserSettingsReadOnly()
-                && !SettingsManager.userSettings().enableOfflineAccountProperty().get())
-            for (Account account : accounts) {
-                if (account instanceof MicrosoftAccount) {
-                    UserSettings userSettings = userSettings();
-                    userSettings.enableOfflineAccountProperty().set(true);
-                    break;
-                }
-            }
-
-        if (!SettingsManager.isUserSettingsReadOnly()
-                && !SettingsManager.userSettings().enableOfflineAccountProperty().get())
-            accounts.addListener(new ListChangeListener<Account>() {
-                @Override
-                public void onChanged(Change<? extends Account> change) {
-                    while (change.next()) {
-                        for (Account account : change.getAddedSubList()) {
-                            if (account instanceof MicrosoftAccount) {
-                                accounts.removeListener(this);
-                                UserSettings userSettings = userSettings();
-                                userSettings.enableOfflineAccountProperty().set(true);
-                                return;
-                            }
-                        }
-                    }
-                }
-            });
-
-        selectedAccount.set(selected);
-
-        InvalidationListener listener = o -> {
-            // this method first checks whether the current selection is valid
-            // if it's valid, the underlying account records will be updated
-            // otherwise, the first account will be selected as an alternative(or null if accounts is empty)
-            Account account = selectedAccount.get();
-            if (accounts.isEmpty()) {
-                if (account == null) {
-                    // valid
-                } else {
-                    // the previously selected account is gone, we can only set it to null here
-                    selectedAccount.set(null);
-                }
-            } else {
-                if (accounts.contains(account)) {
-                    // valid
-                } else {
-                    // the previously selected account is gone
-                    selectedAccount.set(accounts.get(0));
-                }
-            }
-        };
-        selectedAccount.addListener(listener);
-        selectedAccount.addListener(onInvalidating(() -> {
-            Account account = selectedAccount.get();
-            if (account != null)
-                settings().selectedAccountProperty().set(account.getAccountID());
-            else
-                settings().selectedAccountProperty().set(null);
-        }));
-        accounts.addListener(listener);
-        accounts.addListener(onInvalidating(Accounts::updateAccountMetadataRecords));
+        registry.select(selected);
+        enableOfflineAccountsIfEligible();
+        registry.accountsState().subscribe((previous, current) -> enableOfflineAccountsIfEligible());
+        registry.selectedAccountState().subscribe((previous, current) ->
+                settings().selectedAccountProperty().set(current == null ? null : current.getAccountID()));
+        registry.onChange(Accounts::updateAccountMetadataRecords);
 
         initialized = true;
 
-        getAuthlibInjectorServers().addListener(onInvalidating(Accounts::removeDanglingAuthlibInjectorAccounts));
+        authlibInjectorServers().serversState().subscribe((previous, current) -> removeDanglingAuthlibInjectorAccounts());
 
-        if (selected != null) {
-            Account finalSelected = selected;
+        @Nullable Account selectedForLogin = registry.getSelectedAccount();
+        if (selectedForLogin != null) {
+            Account finalSelected = selectedForLogin;
             Schedulers.io().execute(() -> {
                 try {
                     finalSelected.logIn();
@@ -418,20 +355,51 @@ public final class Accounts {
         }
     }
 
-    public static ObservableList<Account> getAccounts() {
-        return accounts;
+    /// Returns the current immutable account snapshot.
+    public static @Unmodifiable List<Account> getAccounts() {
+        return registry.getAccounts();
     }
 
-    public static Account getSelectedAccount() {
-        return selectedAccount.get();
+    /// Returns framework-independent ordered account state.
+    public static State<@Unmodifiable List<Account>> accountsState() {
+        return registry.accountsState();
     }
 
-    public static void setSelectedAccount(Account selectedAccount) {
-        Accounts.selectedAccount.set(selectedAccount);
+    /// Returns the selected current member, or null when no accounts exist.
+    public static @Nullable Account getSelectedAccount() {
+        return registry.getSelectedAccount();
     }
 
-    public static ObjectProperty<Account> selectedAccountProperty() {
-        return selectedAccount;
+    /// Selects a current member or falls back to the first available account.
+    public static void setSelectedAccount(@Nullable Account account) {
+        registry.select(account);
+    }
+
+    /// Returns framework-independent selection state.
+    public static State<@Nullable Account> selectedAccountState() {
+        return registry.selectedAccountState();
+    }
+
+    /// Adds or replaces authenticated credentials at the established account position and selects the result.
+    public static void completeLogin(Account account, @Nullable Account replaced) {
+        registry.completeLogin(account, replaced);
+    }
+
+    /// Removes an account and lets the registry choose the remaining selection.
+    public static void removeAccount(Account account) {
+        registry.remove(account);
+    }
+
+    /// Moves an account between workspace and shared storage using the existing ordering rules.
+    public static void moveAccount(Account account) {
+        registry.move(account);
+    }
+
+    /// Enables offline accounts after a Microsoft account becomes available, preserving the one-way user policy.
+    private static void enableOfflineAccountsIfEligible() {
+        if (!SettingsManager.isUserSettingsReadOnly() && !userSettings().isEnableOfflineAccount()
+                && getAccounts().stream().anyMatch(MicrosoftAccount.class::isInstance))
+            userSettings().setEnableOfflineAccount(true);
     }
 
     // ==== authlib-injector ====
@@ -457,7 +425,7 @@ public final class Accounts {
                 .findFirst()
                 .orElseGet(() -> {
                     AuthlibInjectorServer server = new AuthlibInjectorServer(url);
-                    getAuthlibInjectorServers().add(server);
+                    addAuthlibInjectorServer(server);
                     return server;
                 });
     }
@@ -467,13 +435,13 @@ public final class Accounts {
      * This method performs a check and removes the dangling accounts.
      */
     private static void removeDanglingAuthlibInjectorAccounts() {
-        accounts.stream()
+        getAccounts().stream()
                 .filter(AuthlibInjectorAccount.class::isInstance)
                 .map(AuthlibInjectorAccount.class::cast)
                 .filter(it -> !getAuthlibInjectorServers().contains(it.getServer()))
                 .filter(Accounts::canRemoveAccount)
                 .collect(toList())
-                .forEach(accounts::remove);
+                .forEach(Accounts::removeAccount);
     }
     // ====
 

@@ -22,6 +22,7 @@ import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.setting.GameInstanceIconType;
+import org.jackhuang.hmcl.ui.instances.InstanceIcons;
 import org.jackhuang.hmcl.ui.construct.ImageContainer;
 import org.jackhuang.hmcl.ui.construct.RipplerContainer;
 import org.jackhuang.hmcl.util.i18n.I18n;
@@ -279,7 +280,7 @@ public class InstallerItem extends Control {
 
             if (control.iconType != null) {
                 var imageContainer = new ImageContainer(32);
-                imageContainer.setImage(control.iconType.getIcon());
+                imageContainer.setImage(InstanceIcons.bundled(control.iconType));
                 imageContainer.setMouseTransparent(true);
                 imageContainer.getStyleClass().add("installer-item-image");
                 pane.getChildren().add(imageContainer);

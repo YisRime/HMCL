@@ -3,35 +3,35 @@
 package org.jackhuang.hmcl.auth;
 
 import com.google.gson.JsonObject;
-import javafx.application.Platform;
-import javafx.beans.InvalidationListener;
-import javafx.beans.Observable;
-
-import javafx.beans.binding.Bindings;
-import javafx.beans.binding.ObjectBinding;
-import javafx.beans.property.BooleanProperty;
-import javafx.beans.property.SimpleBooleanProperty;
 import org.jackhuang.hmcl.auth.yggdrasil.Texture;
 import org.jackhuang.hmcl.auth.yggdrasil.TextureType;
 import org.jackhuang.hmcl.util.ToStringBuilder;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
-import org.jackhuang.hmcl.util.javafx.ObservableHelper;
+import org.jackhuang.hmcl.util.state.ChangeSource;
+import org.jackhuang.hmcl.util.state.ChangeSupport;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jetbrains.annotations.MustBeInvokedByOverriders;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
+import java.lang.ref.WeakReference;
 import java.nio.file.Path;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicReference;
 
-/**
- *
- * @author huangyuhui
- */
+import static org.jackhuang.hmcl.util.logging.Logger.LOG;
+
+/// Common account identity, authentication operations and framework-independent change notifications.
+///
+/// @author huangyuhui
 @NotNullByDefault
-public abstract class Account implements Observable {
+public abstract class Account implements ChangeSource {
     /// The serialized account ID property name.
     public static final String PROPERTY_ACCOUNT_ID = "accountID";
 
@@ -106,16 +106,20 @@ public abstract class Account implements Observable {
     public void clearCache() {
     }
 
-    private final BooleanProperty portable = new SimpleBooleanProperty(false);
+    /// Whether this entry belongs to the current workspace rather than shared user storage.
+    private final MutableState<Boolean> portable = new MutableState<>(false);
 
-    public BooleanProperty portableProperty() {
-        return portable;
+    /// Returns read-only storage-location state.
+    public State<Boolean> portableState() {
+        return portable.view();
     }
 
+    /// Returns whether the entry belongs to the current workspace.
     public boolean isPortable() {
         return portable.get();
     }
 
+    /// Changes the entry's storage location; the account owner persists the corresponding move.
     public void setPortable(boolean value) {
         this.portable.set(value);
     }
@@ -151,28 +155,49 @@ public abstract class Account implements Observable {
         return AccountID.parse(accountID);
     }
 
-    private final ObservableHelper helper = new ObservableHelper(this);
+    /// Account-content revisions delivered on the publishing thread.
+    private final ChangeSupport changes = new ChangeSupport();
 
+    /// Registers for committed changes without prescribing a dispatch thread.
     @Override
-    public void addListener(InvalidationListener listener) {
-        helper.addListener(listener);
+    public Subscription onChange(Runnable listener) {
+        return changes.onChange(listener);
     }
 
-    @Override
-    public void removeListener(InvalidationListener listener) {
-        helper.removeListener(listener);
+    /// Returns read-only content revisions for presentation adapters and derived state.
+    public State<Long> revisionState() {
+        return changes.revisionState();
     }
 
-    /**
-     * Called when the account has changed.
-     * This method can be called from any thread.
-     */
+    /// Publishes a committed account update; observer failures cannot turn authentication success into failure.
     protected void invalidate() {
-        Platform.runLater(helper::invalidate);
+        try {
+            changes.invalidate();
+        } catch (RuntimeException | Error failure) {
+            LOG.warning("Account listener failed after publication", failure);
+        }
     }
 
-    public ObjectBinding<Optional<Map<TextureType, Texture>>> getTextures() {
-        return Bindings.createObjectBinding(Optional::empty);
+    /// Observes shared profile state without letting a service cache retain an otherwise unreachable account.
+    protected final void invalidateWhenChanged(State<?> source) {
+        WeakReference<Account> owner = new WeakReference<>(this);
+        AtomicReference<@Nullable Subscription> registration = new AtomicReference<>();
+        Subscription subscription = source.subscribe((previous, current) -> {
+            @Nullable Account account = owner.get();
+            if (account != null) {
+                account.invalidate();
+            } else {
+                @Nullable Subscription handle = registration.getAndSet(null);
+                if (handle != null)
+                    handle.close();
+            }
+        });
+        registration.set(subscription);
+    }
+
+    /// Returns read-only texture metadata; accounts without online textures expose an empty constant state.
+    public State<Optional<@Unmodifiable Map<TextureType, Texture>>> getTextures() {
+        return State.constant(Optional.empty());
     }
 
     @Override

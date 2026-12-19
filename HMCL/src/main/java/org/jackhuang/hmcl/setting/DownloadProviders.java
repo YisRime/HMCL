@@ -2,11 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.setting;
 
-import javafx.beans.InvalidationListener;
 import org.glavo.url.WebURL;
 import org.jackhuang.hmcl.download.*;
 import org.jackhuang.hmcl.task.FetchTask;
-import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jetbrains.annotations.Nullable;
 
@@ -46,17 +44,19 @@ public final class DownloadProviders {
 
     /// Initializes download provider settings and synchronizes download thread settings.
     public static void init() {
-        InvalidationListener onChangeDownloadThreads = observable -> {
+        Runnable onChangeDownloadThreads = () -> {
             FetchTask.setDownloadExecutorConcurrency(settings().autoDownloadThreadsProperty().get()
                     ? DEFAULT_CONCURRENCY
                     : settings().downloadThreadsProperty().get());
         };
-        settings().autoDownloadThreadsProperty().addListener(onChangeDownloadThreads);
-        settings().downloadThreadsProperty().addListener(onChangeDownloadThreads);
-        onChangeDownloadThreads.invalidated(null);
+        settings().autoDownloadThreadsProperty().onChange(onChangeDownloadThreads);
+        settings().downloadThreadsProperty().onChange(onChangeDownloadThreads);
+        onChangeDownloadThreads.run();
 
-        FXUtils.onChangeAndOperate(settings().versionListSourceProperty(), PROVIDER::setVersionListSource);
-        FXUtils.onChangeAndOperate(settings().fileDownloadSourceProperty(), PROVIDER::setFileSource);
+        settings().versionListSourceProperty().subscribe((previous, current) -> PROVIDER.setVersionListSource(current));
+        settings().fileDownloadSourceProperty().subscribe((previous, current) -> PROVIDER.setFileSource(current));
+        PROVIDER.setVersionListSource(settings().versionListSourceProperty().get());
+        PROVIDER.setFileSource(settings().fileDownloadSourceProperty().get());
     }
 
     /**

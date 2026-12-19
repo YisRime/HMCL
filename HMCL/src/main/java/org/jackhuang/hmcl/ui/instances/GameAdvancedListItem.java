@@ -6,8 +6,8 @@ import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.value.ChangeListener;
 import javafx.beans.value.WeakChangeListener;
 import javafx.scene.image.Image;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
 import org.jackhuang.hmcl.setting.GameInstanceIconType;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.WeakListenerHolder;
@@ -34,24 +34,24 @@ public class GameAdvancedListItem extends AdvancedListItem {
         imageContainer.setMouseTransparent(true);
         setLeftGraphic(imageContainer);
 
-        holder.add(FXUtils.onWeakChangeAndOperate(GameDirectoryManager.selectedInstanceProperty(), this::loadInstance));
+        holder.add(FXUtils.onWeakChangeAndOperate(GameDirectoryBindings.selectedInstanceProperty(), this::loadInstance));
     }
 
-    private void loadInstance(@Nullable HMCLGameInstance instance) {
+    private void loadInstance(@Nullable ManagedGameInstance instance) {
         unbindIcon();
         if (instance != null) {
             setTitle(i18n("instance.manage.manage"));
             setSubtitle(instance.getId().toString());
-            observedIcon = instance.iconImageProperty();
+            observedIcon = InstanceIcons.imageProperty(instance);
             weakIconListener = new WeakChangeListener<>(iconListener);
             observedIcon.addListener(weakIconListener);
-            imageContainer.setImage(instance.getIconImage());
+            imageContainer.setImage(observedIcon.get());
             return;
         }
 
         setTitle(i18n("instance.empty"));
         setSubtitle(i18n("instance.empty.add"));
-        imageContainer.setImage(GameInstanceIconType.DEFAULT.getIcon());
+        imageContainer.setImage(InstanceIcons.bundled(GameInstanceIconType.DEFAULT));
     }
 
     private void unbindIcon() {

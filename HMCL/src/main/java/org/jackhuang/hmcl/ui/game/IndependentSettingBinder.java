@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.game;
 
+import org.jackhuang.hmcl.application.SettingsApplication;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXSlider;
 import com.jfoenix.controls.JFXTextField;
@@ -14,7 +16,6 @@ import javafx.beans.property.SimpleObjectProperty;
 import javafx.scene.control.Label;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.BorderPane;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
 import org.jackhuang.hmcl.setting.GameSettings;
 import org.jackhuang.hmcl.setting.property.SettingProperty;
 import org.jackhuang.hmcl.ui.MemoryStatusBar;
@@ -22,7 +23,6 @@ import org.jackhuang.hmcl.ui.WeakListenerHolder;
 import org.jackhuang.hmcl.ui.construct.LineInheritableSwitch;
 import org.jackhuang.hmcl.ui.construct.RadioChoiceList;
 import org.jackhuang.hmcl.util.Holder;
-import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.platform.hardware.PhysicalMemoryStatus;
 import org.jetbrains.annotations.NotNullByDefault;
@@ -72,7 +72,7 @@ final class IndependentSettingBinder {
                     activeParentProperty,
                     propertyGetter,
                     parentGetter,
-                    refreshHolder.value);
+                    refreshHolder.value, listenerHolder);
             @Nullable SettingProperty<T> property = activeProperty.get();
             if (setting == null || property == null || updating.value) {
                 return;
@@ -131,12 +131,12 @@ final class IndependentSettingBinder {
                 } finally {
                     updating.value = false;
                 }
-                refresh.invalidated(property);
+                refresh.invalidated(null);
                 event.consume();
             });
         }
 
-        bindActiveProperty(currentSetting, activeProperty, propertyGetter, refresh, weakRefresh);
+        bindActiveProperty(currentSetting, activeProperty, propertyGetter, refresh, weakRefresh, listenerHolder);
     }
 
     /// Binds the game memory radio options and manual memory slider.
@@ -174,13 +174,13 @@ final class IndependentSettingBinder {
                     activeParentAutoMemoryProperty,
                     GameSettings::autoMemoryProperty,
                     parentGetter,
-                    refreshHolder.value);
+                    refreshHolder.value, listenerHolder);
             updateParentPropertyListener(
                     setting,
                     activeParentMaxMemoryProperty,
                     GameSettings::maxMemoryProperty,
                     parentGetter,
-                    refreshHolder.value);
+                    refreshHolder.value, listenerHolder);
             SettingProperty<Boolean> autoMemoryProperty = activeAutoMemoryProperty.get();
             SettingProperty<Integer> maxMemoryProperty = activeMaxMemoryProperty.get();
             if (setting == null || autoMemoryProperty == null || maxMemoryProperty == null || updating.value) {
@@ -317,17 +317,17 @@ final class IndependentSettingBinder {
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                listenerHolder.unlisten(oldValue, weakRefresh);
             }
 
             SettingProperty<Boolean> oldAutoMemoryProperty = activeAutoMemoryProperty.get();
             if (oldAutoMemoryProperty != null) {
-                oldAutoMemoryProperty.removeListener(weakRefresh);
+                listenerHolder.unlisten(oldAutoMemoryProperty, weakRefresh);
             }
 
             SettingProperty<Integer> oldMaxMemoryProperty = activeMaxMemoryProperty.get();
             if (oldMaxMemoryProperty != null) {
-                oldMaxMemoryProperty.removeListener(weakRefresh);
+                listenerHolder.unlisten(oldMaxMemoryProperty, weakRefresh);
             }
 
             SettingProperty<Boolean> newAutoMemoryProperty = newValue != null ? newValue.autoMemoryProperty() : null;
@@ -335,15 +335,15 @@ final class IndependentSettingBinder {
             activeAutoMemoryProperty.set(newAutoMemoryProperty);
             activeMaxMemoryProperty.set(newMaxMemoryProperty);
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                listenerHolder.listen(newValue, weakRefresh);
             }
             if (newAutoMemoryProperty != null) {
-                newAutoMemoryProperty.addListener(weakRefresh);
+                listenerHolder.listen(newAutoMemoryProperty, weakRefresh);
             }
             if (newMaxMemoryProperty != null) {
-                newMaxMemoryProperty.addListener(weakRefresh);
+                listenerHolder.listen(newMaxMemoryProperty, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
         memoryStatusBar.memoryStatusProperty().addListener(observable -> {
             GameSettings setting = currentSetting.get();
@@ -365,10 +365,10 @@ final class IndependentSettingBinder {
             SettingProperty<Integer> maxMemoryProperty = setting.maxMemoryProperty();
             activeAutoMemoryProperty.set(autoMemoryProperty);
             activeMaxMemoryProperty.set(maxMemoryProperty);
-            setting.addListener(weakRefresh);
-            autoMemoryProperty.addListener(weakRefresh);
-            maxMemoryProperty.addListener(weakRefresh);
-            refresh.invalidated(setting);
+            listenerHolder.listen(setting, weakRefresh);
+            listenerHolder.listen(autoMemoryProperty, weakRefresh);
+            listenerHolder.listen(maxMemoryProperty, weakRefresh);
+            refresh.invalidated(null);
         }
     }
 
@@ -392,7 +392,7 @@ final class IndependentSettingBinder {
                     activeParentProperty,
                     propertyGetter,
                     parentGetter,
-                    refreshHolder.value);
+                    refreshHolder.value, listenerHolder);
             SettingProperty<Boolean> property = activeProperty.get();
             if (setting == null || property == null || updating.value) {
                 return;
@@ -453,39 +453,23 @@ final class IndependentSettingBinder {
             }
         });
 
-        bindActiveProperty(currentSetting, activeProperty, propertyGetter, refresh, weakRefresh);
+        bindActiveProperty(currentSetting, activeProperty, propertyGetter, refresh, weakRefresh, listenerHolder);
     }
 
     private static int sliderValueToMaxMemory(double value, int totalMemoryMiB) {
-        return Math.max(0, (int) (clamp(value) * totalMemoryMiB));
+        return SettingsApplication.sliderValueToMaxMemory(value, totalMemoryMiB);
     }
 
     private static double maxMemoryToSliderValue(@Nullable Integer maxMemory, int totalMemoryMiB) {
-        if (maxMemory == null || totalMemoryMiB <= 0) {
-            return 0;
-        }
-
-        return clamp(maxMemory.doubleValue() / totalMemoryMiB);
-    }
-
-    private static double clamp(double value) {
-        return Math.max(0, Math.min(1, value));
+        return SettingsApplication.maxMemoryToSliderValue(maxMemory, totalMemoryMiB);
     }
 
     private static String maxMemoryToText(@Nullable Integer maxMemory) {
-        return Integer.toString(Math.max(0, maxMemory != null ? maxMemory : 0));
+        return SettingsApplication.maxMemoryToText(maxMemory);
     }
 
     private static @Nullable Integer parseMemoryText(String text) {
-        if (StringUtils.isBlank(text)) {
-            return null;
-        }
-
-        try {
-            return Math.max(0, Integer.parseInt(text));
-        } catch (NumberFormatException e) {
-            return null;
-        }
+        return SettingsApplication.parseMemoryText(text);
     }
 
     private static void updateMemoryStatus(
@@ -496,14 +480,7 @@ final class IndependentSettingBinder {
             @Nullable Integer maxMemory) {
         PhysicalMemoryStatus memoryStatus = memoryStatusBar.getMemoryStatus();
 
-        long memoryAllocated;
-        if (Boolean.TRUE.equals(autoMemory)) {
-            memoryAllocated = HMCLGameRepository.getAutoAllocatedMemory(memoryStatus, SystemInfo.SYSTEM_PLATFORM);
-        } else if (maxMemory != null && maxMemory > 0) {
-            memoryAllocated = maxMemory * 1024L * 1024L;
-        } else {
-            memoryAllocated = GameSettings.SUGGESTED_MEMORY * 1024L * 1024L;
-        }
+        long memoryAllocated = SettingsApplication.getAllocatedMemory(autoMemory, maxMemory, memoryStatus);
 
         memoryStatusBar.memoryAllocatedProperty().set(memoryAllocated);
 
@@ -531,7 +508,7 @@ final class IndependentSettingBinder {
             property.setValue(effectiveValueSupplier.get());
             setOverridden(setting, property, true);
         }
-        refresh.invalidated(property);
+        refresh.invalidated(null);
     }
 
     /// Moves the refresh listener to the newly selected setting and its property.
@@ -540,73 +517,55 @@ final class IndependentSettingBinder {
             ObjectProperty<@Nullable SettingProperty<T>> activeProperty,
             Function<GameSettings, ? extends SettingProperty<T>> propertyGetter,
             InvalidationListener refresh,
-            InvalidationListener weakRefresh) {
+            InvalidationListener weakRefresh,
+            WeakListenerHolder listenerHolder) {
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                listenerHolder.unlisten(oldValue, weakRefresh);
             }
 
             @Nullable SettingProperty<T> oldProperty = activeProperty.get();
             if (oldProperty != null) {
-                oldProperty.removeListener(weakRefresh);
+                listenerHolder.unlisten(oldProperty, weakRefresh);
             }
 
             @Nullable SettingProperty<T> newProperty = newValue != null ? propertyGetter.apply(newValue) : null;
             activeProperty.set(newProperty);
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                listenerHolder.listen(newValue, weakRefresh);
             }
             if (newProperty != null) {
-                newProperty.addListener(weakRefresh);
+                listenerHolder.listen(newProperty, weakRefresh);
             }
-            refresh.invalidated(newProperty);
+            refresh.invalidated(null);
         });
         @Nullable GameSettings setting = currentSetting.get();
         if (setting != null) {
             SettingProperty<T> property = propertyGetter.apply(setting);
             activeProperty.set(property);
-            setting.addListener(weakRefresh);
-            property.addListener(weakRefresh);
-            refresh.invalidated(property);
+            listenerHolder.listen(setting, weakRefresh);
+            listenerHolder.listen(property, weakRefresh);
+            refresh.invalidated(null);
         }
     }
 
     private static <T> T getDirectValue(SettingProperty<T> property) {
-        T value = property.getValue();
-        return value != null ? value : property.defaultValue();
+        return SettingsApplication.getDirectValue(property);
     }
 
     private static boolean isOverridden(GameSettings setting, SettingProperty<?> property) {
-        return !(setting instanceof GameSettings.Instance instance)
-                || instance.getOverrideProperties().contains(property.getName());
+        return SettingsApplication.isOverridden(setting, property);
     }
 
     private static void setOverridden(GameSettings setting, SettingProperty<?> property, boolean overridden) {
-        if (!(setting instanceof GameSettings.Instance instance)) {
-            return;
-        }
-
-        if (overridden) {
-            instance.getOverrideProperties().add(property.getName());
-        } else {
-            instance.getOverrideProperties().remove(property.getName());
-        }
+        SettingsApplication.setOverridden(setting, property, overridden);
     }
 
     private static <T extends @UnknownNullability Object> T getEffectiveValue(
             GameSettings setting,
             Function<GameSettings, ? extends SettingProperty<T>> propertyGetter,
             Function<GameSettings.Instance, GameSettings.Preset> parentGetter) {
-        SettingProperty<T> property = propertyGetter.apply(setting);
-        if (isOverridden(setting, property)) {
-            return getDirectValue(property);
-        }
-
-        if (setting instanceof GameSettings.Instance instance) {
-            return getDirectValue(propertyGetter.apply(parentGetter.apply(instance)));
-        }
-
-        return getDirectValue(property);
+        return SettingsApplication.getEffectiveValue(setting, propertyGetter, parentGetter);
     }
 
     /// Keeps a listener attached to the current instance's parent preset property.
@@ -615,7 +574,8 @@ final class IndependentSettingBinder {
             ObjectProperty<@Nullable SettingProperty<T>> activeParentProperty,
             Function<GameSettings, ? extends SettingProperty<T>> propertyGetter,
             Function<GameSettings.Instance, GameSettings.Preset> parentGetter,
-            InvalidationListener listener) {
+            InvalidationListener listener,
+            WeakListenerHolder listenerHolder) {
         SettingProperty<T> oldParentProperty = activeParentProperty.get();
         SettingProperty<T> newParentProperty = setting instanceof GameSettings.Instance instance
                 ? propertyGetter.apply(parentGetter.apply(instance))
@@ -625,11 +585,11 @@ final class IndependentSettingBinder {
         }
 
         if (oldParentProperty != null) {
-            oldParentProperty.removeListener(listener);
+            listenerHolder.unlisten(oldParentProperty, listener);
         }
         activeParentProperty.set(newParentProperty);
         if (newParentProperty != null) {
-            newParentProperty.addListener(listener);
+            listenerHolder.listen(newParentProperty, listener);
         }
     }
 }

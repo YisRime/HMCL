@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceApplication;
+import org.jackhuang.hmcl.application.InstanceReference;
+
 import com.jfoenix.controls.JFXPopup;
 import javafx.application.Platform;
 import javafx.beans.binding.Bindings;
@@ -10,26 +13,24 @@ import javafx.beans.value.ChangeListener;
 import javafx.event.Event;
 import javafx.event.EventType;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.game.HMCLGameRepositorySnapshot;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+import org.jackhuang.hmcl.application.ManagedGameRepositorySnapshot;
 import org.jackhuang.hmcl.setting.GameSettings;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.task.Task;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.WeakListenerHolder;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.decorator.DecoratorAnimatedPage;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.ui.game.GameSettingsPage;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jetbrains.annotations.Nullable;
 
-import java.nio.file.Path;
 
 import static org.jackhuang.hmcl.ui.FXUtils.runInFX;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -57,16 +58,19 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     private final TabItem<ServersPage> serversTab;
     private final TransitionPane transitionPane = new TransitionPane();
     private final BooleanProperty currentInstanceUpgradable = new SimpleBooleanProperty();
-    private final ObjectProperty<HMCLGameInstance.@Nullable Optional> instance =
+    private final ObjectProperty<@Nullable InstanceReference> instance =
             new SimpleObjectProperty<>(this, "instance");
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
 
     /// Re-resolves the page context when its repository publishes a new snapshot.
-    private final ChangeListener<? super HMCLGameRepositorySnapshot> repositorySnapshotListener =
+    private final ChangeListener<? super ManagedGameRepositorySnapshot> repositorySnapshotListener =
             (observable, oldValue, newValue) -> checkSelectedInstance();
 
+    /// Presentation binding that dispatches this page's repository publications to FX.
+    private @Nullable FXStateBinding<ManagedGameRepositorySnapshot> repositorySnapshotBinding;
+
     /// Repository currently observed for snapshot publications.
-    private @Nullable HMCLGameRepository observedRepository;
+    private @Nullable ManagedGameRepository observedRepository;
 
     /// Last concrete instance displayed by this page.
     private @Nullable GameInstanceID preferredInstanceId;
@@ -106,7 +110,7 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
         addEventHandler(Navigator.NavigationEvent.NAVIGATED, this::onNavigated);
 
         addEventHandler(WorkingDirChangedEvent.EVENT_TYPE, event -> {
-            HMCLGameInstance.Optional current = this.instance.get();
+            InstanceReference current = this.instance.get();
             if (current != null) {
                 // Re-resolve so subscribed tabs reload from the current snapshot.
                 this.instance.set(current.refreshed());
@@ -119,7 +123,7 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
             if (current == null) {
                 return;
             }
-            HMCLGameInstance gameInstance = current.instance();
+            ManagedGameInstance gameInstance = current.instance();
             currentInstanceUpgradable.set(gameInstance != null && gameInstance.isModpack());
             if (gameInstance != null) {
                 preferredInstanceId = gameInstance.getId();
@@ -210,18 +214,21 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     /// Observes snapshot publications for the repository associated with the current page context.
     ///
     /// @param current the current page context, or `null` when the page has no context
-    private void observeRepository(HMCLGameInstance.@Nullable Optional current) {
-        @Nullable HMCLGameRepository repository = current != null ? current.repository() : null;
+    private void observeRepository(@Nullable InstanceReference current) {
+        @Nullable ManagedGameRepository repository = current != null ? current.repository() : null;
         if (repository == observedRepository) {
             return;
         }
 
-        if (observedRepository != null) {
-            observedRepository.snapshotProperty().removeListener(repositorySnapshotListener);
+        if (repositorySnapshotBinding != null) {
+            repositorySnapshotBinding.removeListener(repositorySnapshotListener);
+            repositorySnapshotBinding.dispose();
+            repositorySnapshotBinding = null;
         }
         observedRepository = repository;
         if (repository != null) {
-            repository.snapshotProperty().addListener(repositorySnapshotListener);
+            repositorySnapshotBinding = new FXStateBinding<>(repository.snapshotState().map(snapshot -> (ManagedGameRepositorySnapshot) snapshot));
+            repositorySnapshotBinding.addListener(repositorySnapshotListener);
         }
     }
 
@@ -231,13 +238,13 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     /// context; it does not push `loadInstance` into children.
     ///
     /// @return the observable instance context
-    public ReadOnlyObjectProperty<HMCLGameInstance.@Nullable Optional> instanceProperty() {
+    public ReadOnlyObjectProperty<@Nullable InstanceReference> instanceProperty() {
         return instance;
     }
 
     private void checkSelectedInstance() {
         runInFX(() -> {
-            HMCLGameInstance.Optional current = this.instance.get();
+            InstanceReference current = this.instance.get();
             if (current == null) return;
             current = current.refreshed();
             this.instance.set(current);
@@ -255,11 +262,11 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
         tabController.selectTab(gameSettingsTab, false);
     }
 
-    public void setInstance(GameInstanceID instanceId, HMCLGameRepository repository) {
-        this.instance.set(HMCLGameInstance.Optional.of(repository, instanceId));
+    public void setInstance(GameInstanceID instanceId, ManagedGameRepository repository) {
+        this.instance.set(InstanceReference.of(repository, instanceId));
     }
 
-    public void loadInstance(GameInstanceID instanceId, HMCLGameRepository repository) {
+    public void loadInstance(GameInstanceID instanceId, ManagedGameRepository repository) {
         // If we jumped to game list page and deleted this version
         // and back to this page, we should return to main page.
         if (this.instance.get() != null && (!getRepository().isLoaded() ||
@@ -268,7 +275,7 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
             return;
         }
 
-        this.instance.set(HMCLGameInstance.Optional.of(repository, instanceId));
+        this.instance.set(InstanceReference.of(repository, instanceId));
     }
 
     private void onNavigated(Navigator.NavigationEvent event) {
@@ -287,7 +294,7 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     }
 
     private void onBrowse(String sub) {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance == null) {
             return;
         }
@@ -295,7 +302,7 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     }
 
     private void onBrowseSchematics() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance == null) {
             return;
         }
@@ -303,80 +310,69 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     }
 
     private void redownloadAssetIndex() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.updateGameAssets(gameInstance);
         }
     }
 
     private void clearLibraries() {
-        var libraries = getRepository().getBaseDirectory().resolve("libraries");
-        Task.runAsync(Schedulers.io(), () -> {
-            FileUtils.deleteDirectoryQuietly(libraries);
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
-            if (exception != null) {
-                Controllers.dialog(i18n("message.failed") + "\n" + StringUtils.getStackTrace(exception), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
-            }
-        }).start();
+        InstanceApplication.clearLibraries(getRepository())
+                .whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
+                    if (exception != null) {
+                        Controllers.dialog(i18n("message.failed") + "\n" + StringUtils.getStackTrace(exception), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
+                    }
+                }).start();
     }
 
     private void clearAssets() {
-        Path assetsDir = getRepository().getBaseDirectory().resolve("assets");
-
-        HMCLGameInstance.Optional current = instance.get();
-        Path resourcesDir = current != null && current.isPresent()
-                ? current.instance().getRunDirectory().resolve("resources")
-                : null;
-
-        Task.runAsync(Schedulers.io(), () -> {
-            FileUtils.deleteDirectoryQuietly(assetsDir);
-            if (resourcesDir != null) {
-                FileUtils.deleteDirectoryQuietly(resourcesDir);
-            }
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
-            if (exception != null) {
-                Controllers.dialog(i18n("message.failed") + "\n" + StringUtils.getStackTrace(exception), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
-            }
-        }).start();
+        InstanceReference current = instance.get();
+        ManagedGameInstance gameInstance = current != null && current.isPresent() ? current.instance() : null;
+        InstanceApplication.clearAssets(getRepository(), gameInstance)
+                .whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
+                    if (exception != null) {
+                        Controllers.dialog(i18n("message.failed") + "\n" + StringUtils.getStackTrace(exception), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
+                    }
+                }).start();
     }
 
     private void clearJunkFiles() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.cleanInstance(gameInstance);
         }
     }
 
     private void testGame() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.testGame(gameInstance);
         }
     }
 
     private void updateGame() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.updateInstance(gameInstance);
         }
     }
 
     private void generateLaunchScript() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.generateLaunchScript(gameInstance);
         }
     }
 
     private void export() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.exportInstance(gameInstance);
         }
     }
 
     private void rename() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.renameInstance(gameInstance)
                     .thenApply(newInstanceId -> this.preferredInstanceId = new GameInstanceID(newInstanceId));
@@ -384,35 +380,35 @@ public class GameInstancePage extends DecoratorAnimatedPage implements Decorator
     }
 
     private void remove() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.deleteInstance(gameInstance);
         }
     }
 
     private void duplicate() {
-        HMCLGameInstance gameInstance = requireGameInstance();
+        ManagedGameInstance gameInstance = requireGameInstance();
         if (gameInstance != null) {
             Instances.duplicateInstance(gameInstance);
         }
     }
 
-    private @Nullable HMCLGameInstance requireGameInstance() {
-        HMCLGameInstance.Optional current = instance.get();
+    private @Nullable ManagedGameInstance requireGameInstance() {
+        InstanceReference current = instance.get();
         return current != null ? current.instance() : null;
     }
 
-    public HMCLGameRepository getRepository() {
-        HMCLGameInstance.Optional current = instance.get();
+    public ManagedGameRepository getRepository() {
+        InstanceReference current = instance.get();
         return current != null ? current.repository() : null;
     }
 
     public @Nullable GameInstanceID getInstanceId() {
-        HMCLGameInstance.Optional current = instance.get();
+        InstanceReference current = instance.get();
         return current != null ? current.instanceId() : null;
     }
 
-    public HMCLGameInstance.Optional getInstance() {
+    public InstanceReference getInstance() {
         return instance.get();
     }
 

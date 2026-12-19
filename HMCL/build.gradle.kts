@@ -8,24 +8,26 @@ import org.jackhuang.hmcl.gradle.pack.CreateDeb
 import org.jackhuang.hmcl.gradle.pack.ReleaseType
 import org.jackhuang.hmcl.gradle.terracotta.TerracottaConfigUpgradeTask
 import org.jackhuang.hmcl.gradle.terracotta.TerracottaConfigValidateTask
-import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.resolveArtifactFile
 import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.attachSignature
 import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.createChecksum
-import org.jackhuang.hmcl.gradle.utils.PropertiesUtils
+import org.jackhuang.hmcl.gradle.utils.ArtifactUtils.resolveArtifactFile
 import org.jackhuang.hmcl.gradle.utils.OfficialBuildValueSource
+import org.jackhuang.hmcl.gradle.utils.PropertiesUtils
 import java.util.zip.ZipFile
 
 plugins {
     alias(libs.plugins.shadow)
 }
 
-val projectConfig = PropertiesUtils.load(providers.fileContents(rootProject.layout.projectDirectory.file("config/project.properties")))
+val projectConfig =
+    PropertiesUtils.load(providers.fileContents(rootProject.layout.projectDirectory.file("config/project.properties")))
 val minimumJavaVersion = projectConfig.getProperty("minimumJavaVersion").toInt()
 
 val isOfficial = JenkinsUtils.IS_ON_CI || GitHubActionUtils.IS_ON_OFFICIAL_REPO
 
 val versionType = providers.environmentVariable("VERSION_TYPE").getOrElse(if (isOfficial) "nightly" else "unofficial")
-val versionRoot = providers.environmentVariable("VERSION_ROOT").getOrElse(projectConfig.getProperty("versionRoot") ?: "3")
+val versionRoot =
+    providers.environmentVariable("VERSION_ROOT").getOrElse(projectConfig.getProperty("versionRoot") ?: "3")
 
 val microsoftAuthId = providers.environmentVariable("MICROSOFT_AUTH_ID").getOrElse("")
 val curseForgeApiKey = providers.environmentVariable("CURSEFORGE_API_KEY").getOrElse("")
@@ -34,20 +36,27 @@ val launcherExe = providers.environmentVariable("HMCL_LAUNCHER_EXE").getOrElse("
 
 val buildNumber = providers.environmentVariable("BUILD_NUMBER").orNull?.toInt()
 if (buildNumber != null) {
-    version = if (JenkinsUtils.IS_ON_CI && versionType == "dev") {
-        "$versionRoot.0.$buildNumber"
-    } else {
-        "$versionRoot.$buildNumber"
-    }
+    version =
+        if (JenkinsUtils.IS_ON_CI && versionType == "dev") {
+            "$versionRoot.0.$buildNumber"
+        } else {
+            "$versionRoot.$buildNumber"
+        }
 } else {
-    val shortCommit = providers.environmentVariable("GITHUB_SHA").orNull?.lowercase()?.substring(0, 7)
-    version = if (shortCommit.isNullOrBlank()) {
-        "$versionRoot.SNAPSHOT"
-    } else if (isOfficial) {
-        "$versionRoot.dev-$shortCommit"
-    } else {
-        "$versionRoot.unofficial-$shortCommit"
-    }
+    val shortCommit =
+        providers
+            .environmentVariable("GITHUB_SHA")
+            .orNull
+            ?.lowercase()
+            ?.substring(0, 7)
+    version =
+        if (shortCommit.isNullOrBlank()) {
+            "$versionRoot.SNAPSHOT"
+        } else if (isOfficial) {
+            "$versionRoot.dev-$shortCommit"
+        } else {
+            "$versionRoot.unofficial-$shortCommit"
+        }
 }
 
 val embedResources = configurations.register("embedResources")
@@ -55,31 +64,33 @@ val embedResources = configurations.register("embedResources")
 val authlibInjectorVersion = "1.2.8"
 val authlibInjectorBuildNumber = 56
 val authlibInjectorSha256 = "9c7f4343e6c82034958ffb48c14a2cb0c85928be7283103ce17da00c6d5a7b10"
-val downloadAuthlibInjector = tasks.register<DownloadDependencyFile>("downloadAuthlibInjector") {
-    sha256.set(authlibInjectorSha256)
+val downloadAuthlibInjector =
+    tasks.register<DownloadDependencyFile>("downloadAuthlibInjector") {
+        sha256.set(authlibInjectorSha256)
 
-    val fileName = "authlib-injector-$authlibInjectorVersion.jar"
-    cachePath.set("authlib-injector/$fileName")
-    setRegionalUrls(
-        "https://github.com/yushijinhun/authlib-injector/releases/download/v$authlibInjectorVersion/$fileName",
-        "https://bmclapi2.bangbang93.com/mirrors/authlib-injector/artifact/$authlibInjectorBuildNumber/$fileName",
-    )
-}
+        val fileName = "authlib-injector-$authlibInjectorVersion.jar"
+        cachePath.set("authlib-injector/$fileName")
+        setRegionalUrls(
+            "https://github.com/yushijinhun/authlib-injector/releases/download/v$authlibInjectorVersion/$fileName",
+            "https://bmclapi2.bangbang93.com/mirrors/authlib-injector/artifact/$authlibInjectorBuildNumber/$fileName"
+        )
+    }
 
-val downloadLauncher = tasks.register<DownloadDependencyFile>("downloadLauncher") {
-    val releaseVersion = "2026.1.5"
-    sha256.set("ed944df28e1d4af9fc61235339a553534438ea6ac4f28e37762d9d1155a54d1c")
+val downloadLauncher =
+    tasks.register<DownloadDependencyFile>("downloadLauncher") {
+        val releaseVersion = "2026.1.5"
+        sha256.set("ed944df28e1d4af9fc61235339a553534438ea6ac4f28e37762d9d1155a54d1c")
 
-    // The 32-bit x86 HMCLauncher.exe can run on Windows x86-64/arm64 platforms through WoW64 and x86 emulation,
-    // and it has been specifically adapted internally to select an appropriate Java to launch HMCL based on
-    // the system's actual architecture. Therefore, we only need to package a 32-bit x86 HMCLauncher.exe.
-    val asset = "v$releaseVersion/HMCLauncher-$releaseVersion-windows-x86.exe"
-    cachePath.set("HMCLauncher-rs/$asset")
-    setRegionalUrls(
-        "https://github.com/HMCL-dev/HMCLauncher-rs/releases/download/$asset",
-        "https://cnb.cool/HMCL-dev/HMCLauncher-rs/-/releases/download/$asset",
-    )
-}
+        // The 32-bit x86 HMCLauncher.exe can run on Windows x86-64/arm64 platforms through WoW64 and x86 emulation,
+        // and it has been specifically adapted internally to select an appropriate Java to launch HMCL based on
+        // the system's actual architecture. Therefore, we only need to package a 32-bit x86 HMCLauncher.exe.
+        val asset = "v$releaseVersion/HMCLauncher-$releaseVersion-windows-x86.exe"
+        cachePath.set("HMCLauncher-rs/$asset")
+        setRegionalUrls(
+            "https://github.com/HMCL-dev/HMCLauncher-rs/releases/download/$asset",
+            "https://cnb.cool/HMCL-dev/HMCLauncher-rs/-/releases/download/$asset"
+        )
+    }
 
 dependencies {
     implementation(project(":HMCLCore"))
@@ -107,65 +118,76 @@ tasks.checkstyleMain {
     exclude("**/org/jackhuang/hmcl/image/apng/**")
 }
 
-val addOpens = listOf(
-    "java.base/java.lang",
-    "java.base/java.lang.reflect",
-    "java.base/jdk.internal.loader",
-    "java.prefs/java.util.prefs",
-    "javafx.base/com.sun.javafx.binding",
-    "javafx.base/com.sun.javafx.event",
-    "javafx.base/com.sun.javafx.runtime",
-    "javafx.base/javafx.beans.property",
-    "javafx.graphics/javafx.css",
-    "javafx.graphics/javafx.stage",
-    "javafx.graphics/javafx.scene",
-    "javafx.graphics/com.sun.glass.ui",
-    "javafx.graphics/com.sun.javafx.stage",
-    "javafx.graphics/com.sun.javafx.util",
-    "javafx.graphics/com.sun.prism",
-    "javafx.controls/com.sun.javafx.scene.control",
-    "javafx.controls/com.sun.javafx.scene.control.behavior",
-    "javafx.graphics/com.sun.javafx.tk.quantum",
-    "javafx.controls/javafx.scene.control",
-    "javafx.controls/javafx.scene.control.skin",
-    "jdk.attach/sun.tools.attach",
-)
+val addOpens =
+    listOf(
+        "java.base/java.lang",
+        "java.base/java.lang.reflect",
+        "java.base/jdk.internal.loader",
+        "java.prefs/java.util.prefs",
+        "javafx.base/com.sun.javafx.binding",
+        "javafx.base/com.sun.javafx.event",
+        "javafx.base/com.sun.javafx.runtime",
+        "javafx.base/javafx.beans.property",
+        "javafx.graphics/javafx.css",
+        "javafx.graphics/javafx.stage",
+        "javafx.graphics/javafx.scene",
+        "javafx.graphics/com.sun.glass.ui",
+        "javafx.graphics/com.sun.javafx.stage",
+        "javafx.graphics/com.sun.javafx.util",
+        "javafx.graphics/com.sun.prism",
+        "javafx.controls/com.sun.javafx.scene.control",
+        "javafx.controls/com.sun.javafx.scene.control.behavior",
+        "javafx.graphics/com.sun.javafx.tk.quantum",
+        "javafx.controls/javafx.scene.control",
+        "javafx.controls/javafx.scene.control.skin",
+        "jdk.attach/sun.tools.attach"
+    )
 
 tasks.compileJava {
     options.compilerArgs.addAll(addOpens.map { "--add-exports=$it=ALL-UNNAMED" })
 }
 
-val createPropertiesFile = tasks.register<WriteProperties>("createPropertiesFile") {
-    destinationFile.set(layout.buildDirectory.file("hmcl.properties"))
-    encoding = "UTF-8"
+val createPropertiesFile =
+    tasks.register<WriteProperties>("createPropertiesFile") {
+        destinationFile.set(layout.buildDirectory.file("hmcl.properties"))
+        encoding = "UTF-8"
 
-    property("hmcl.version", project.version.toString())
-    property("hmcl.java.version.minimum", minimumJavaVersion)
-    property("hmcl.add-opens", addOpens.joinToString(" "))
-    providers.environmentVariable("GITHUB_SHA").orNull?.let { property("hmcl.version.hash", it) }
-    property("hmcl.version.type", versionType)
-    property("hmcl.microsoft.auth.id", microsoftAuthId)
-    property("hmcl.curseforge.apikey", curseForgeApiKey)
-    property("hmcl.authlib-injector.version", authlibInjectorVersion)
-    property("hmcl.lwjgl-unsafe-agent.version", libs.lwjgl.unsafe.agent.get().version!!)
-    property("hmcl.official", providers.of(OfficialBuildValueSource::class) {
-        parameters.publicKeyFile.set(layout.projectDirectory.file("src/main/resources/assets/hmcl_signature_publickey.der"))
-        parameters.privateKeyLocation.set(providers.environmentVariable("HMCL_SIGNATURE_KEY"))
-        // Pin the official public key independently of the replaceable resource file.
-        // Under HMCL’s license agreement, you **MUST** change the software name or the version number in
-        // a reasonable way to distinguish it from the original version.
-        // You may modify this hash if and only if you have changed the software name or version number
-        // in accordance with the license requirements.
-        parameters.expectedSha256.set("36aadcfde8626b9d4c7a74facb3fdfda47e703c205a673fbe6a56b1d419f8b8e")
-    })
-}
+        property("hmcl.version", project.version.toString())
+        property("hmcl.java.version.minimum", minimumJavaVersion)
+        property("hmcl.add-opens", addOpens.joinToString(" "))
+        providers.environmentVariable("GITHUB_SHA").orNull?.let { property("hmcl.version.hash", it) }
+        property("hmcl.version.type", versionType)
+        property("hmcl.microsoft.auth.id", microsoftAuthId)
+        property("hmcl.curseforge.apikey", curseForgeApiKey)
+        property("hmcl.authlib-injector.version", authlibInjectorVersion)
+        property(
+            "hmcl.lwjgl-unsafe-agent.version",
+            libs.lwjgl.unsafe.agent
+                .get()
+                .version!!
+        )
+        property(
+            "hmcl.official",
+            providers.of(OfficialBuildValueSource::class) {
+                parameters.publicKeyFile
+                    .set(layout.projectDirectory.file("src/main/resources/assets/hmcl_signature_publickey.der"))
+                parameters.privateKeyLocation.set(providers.environmentVariable("HMCL_SIGNATURE_KEY"))
+                // Pin the official public key independently of the replaceable resource file.
+                // Under HMCL’s license agreement, you **MUST** change the software name or the version number in
+                // a reasonable way to distinguish it from the original version.
+                // You may modify this hash if and only if you have changed the software name or version number
+                // in accordance with the license requirements.
+                parameters.expectedSha256.set("36aadcfde8626b9d4c7a74facb3fdfda47e703c205a673fbe6a56b1d419f8b8e")
+            }
+        )
+    }
 
 tasks.jar {
     enabled = false
     dependsOn(tasks.shadowJar)
 }
 
-val jarProvider : Provider<File> = tasks.jar.map { it.archiveFile.get().asFile }
+val jarProvider: Provider<File> = tasks.jar.map { it.archiveFile.get().asFile }
 
 tasks.shadowJar {
     dependsOn(createPropertiesFile)
@@ -179,8 +201,16 @@ tasks.shadowJar {
     exclude("META-INF/services/javax.imageio.spi.ImageInputStreamSpi")
 
     listOf(
-        "aix-*", "sunos-*", "openbsd-*", "dragonflybsd-*", "freebsd-*", "linux-*",
-        "*-ppc", "*-ppc64le", "*-s390x", "*-armel",
+        "aix-*",
+        "sunos-*",
+        "openbsd-*",
+        "dragonflybsd-*",
+        "freebsd-*",
+        "linux-*",
+        "*-ppc",
+        "*-ppc64le",
+        "*-s390x",
+        "*-armel"
     ).forEach { exclude("com/sun/jna/$it/**") }
 
     minimize {
@@ -197,7 +227,7 @@ tasks.shadowJar {
         "Multi-Release" to "true",
         "Add-Opens" to addOpens.joinToString(" "),
         "Enable-Native-Access" to "ALL-UNNAMED",
-        "Enable-Final-Field-Mutation" to "ALL-UNNAMED",
+        "Enable-Final-Field-Mutation" to "ALL-UNNAMED"
     )
 
     val jarFileProvider = jarProvider
@@ -224,13 +254,14 @@ tasks.processResources {
         from(createPropertiesFile.flatMap { it.destinationFile })
         from(downloadAuthlibInjector.flatMap { it.outputFile })
         from(embedResources)
-        val launcher = if (launcherExe.isBlank()) {
-            downloadLauncher.flatMap { it.outputFile }
-        } else {
-            file(launcherExe).also {
-                require(it.isFile) { "HMCL_LAUNCHER_EXE is not a file: $it" }
+        val launcher =
+            if (launcherExe.isBlank()) {
+                downloadLauncher.flatMap { it.outputFile }
+            } else {
+                file(launcherExe).also {
+                    require(it.isFile) { "HMCL_LAUNCHER_EXE is not a file: $it" }
+                }
             }
-        }
         from(launcher) { rename { "HMCLauncher.exe" } }
     }
 
@@ -241,59 +272,63 @@ tasks.processResources {
     }
 }
 
-val makeExecutables = tasks.register("makeExecutables") {
-    val extensions = listOf("exe", "sh")
+val makeExecutables =
+    tasks.register("makeExecutables") {
+        val extensions = listOf("exe", "sh")
 
-    dependsOn(tasks.jar)
+        dependsOn(tasks.jar)
 
-    inputs.file(jarProvider)
-    outputs.files(extensions.map { ext -> jarProvider.map { resolveArtifactFile(it, ext) }})
+        inputs.file(jarProvider)
+        outputs.files(extensions.map { ext -> jarProvider.map { resolveArtifactFile(it, ext) } })
 
-    val jarFileProvider = jarProvider
+        val jarFileProvider = jarProvider
 
-    doLast {
-        val jar = jarFileProvider.get()
-        val jarContent = jar.readBytes()
+        doLast {
+            val jar = jarFileProvider.get()
+            val jarContent = jar.readBytes()
 
-        ZipFile(jar).use { zipFile ->
-            for (extension in extensions) {
-                val output = resolveArtifactFile(jar, extension)
-                val entry = zipFile.getEntry("assets/HMCLauncher.$extension")
-                    ?: throw GradleException("HMCLauncher.$extension not found")
+            ZipFile(jar).use { zipFile ->
+                for (extension in extensions) {
+                    val output = resolveArtifactFile(jar, extension)
+                    val entry =
+                        zipFile.getEntry("assets/HMCLauncher.$extension")
+                            ?: throw GradleException("HMCLauncher.$extension not found")
 
-                output.outputStream().use { outputStream ->
-                    zipFile.getInputStream(entry).use { it.copyTo(outputStream) }
-                    outputStream.write(jarContent)
+                    output.outputStream().use { outputStream ->
+                        zipFile.getInputStream(entry).use { it.copyTo(outputStream) }
+                        outputStream.write(jarContent)
+                    }
+
+                    createChecksum(output)
                 }
-
-                createChecksum(output)
             }
         }
     }
-}
 
-val makeDeb = tasks.register("makeDeb", CreateDeb::class) {
-    dependsOn(makeExecutables)
+val makeDeb =
+    tasks.register("makeDeb", CreateDeb::class) {
+        dependsOn(makeExecutables)
 
-    val debProvider = jarProvider.map { resolveArtifactFile(it, "deb") }
+        val debProvider = jarProvider.map { resolveArtifactFile(it, "deb") }
 
-    val debChannel = when (versionType) {
-        "stable" -> ReleaseType.STABLE
-        "dev" -> ReleaseType.DEVELOPMENT
-        else -> ReleaseType.NIGHTLY
+        val debChannel =
+            when (versionType) {
+                "stable" -> ReleaseType.STABLE
+                "dev" -> ReleaseType.DEVELOPMENT
+                else -> ReleaseType.NIGHTLY
+            }
+
+        version.set(project.version.toString())
+        releaseType.set(debChannel)
+        launcherClassName.set("org.jackhuang.hmcl.Launcher")
+        appShFile.set(layout.file(jarProvider.map { resolveArtifactFile(it, "sh") }))
+        iconFile.set(layout.projectDirectory.file("image/hmcl.png"))
+        outputFile.set(layout.file(debProvider))
+
+        doLast {
+            createChecksum(debProvider.get())
+        }
     }
-
-    version.set(project.version.toString())
-    releaseType.set(debChannel)
-    launcherClassName.set("org.jackhuang.hmcl.Launcher")
-    appShFile.set(layout.file(jarProvider.map { resolveArtifactFile(it, "sh") }))
-    iconFile.set(layout.projectDirectory.file("image/hmcl.png"))
-    outputFile.set(layout.file(debProvider))
-
-    doLast {
-        createChecksum(debProvider.get())
-    }
-}
 
 tasks.build {
     dependsOn(makeExecutables)
@@ -301,8 +336,9 @@ tasks.build {
 }
 
 fun parseToolOptions(options: String?): MutableList<String> {
-    if (options == null)
+    if (options == null) {
         return mutableListOf()
+    }
 
     val builder = StringBuilder()
     val result = mutableListOf<String>()
@@ -352,7 +388,65 @@ fun parseToolOptions(options: String?): MutableList<String> {
 
 // Tests use the same JavaFX reflective access as the packaged application.
 tasks.withType<Test> {
-    jvmArgs(addOpens.map { "--add-opens=$it=ALL-UNNAMED" })
+    if (name != "headlessTest") {
+        jvmArgs(addOpens.map { "--add-opens=$it=ALL-UNNAMED" })
+    }
+}
+
+// Keep presentation classes compiled into this module out of the business runtime as well as UI jars.
+val headlessClasses =
+    tasks.register<Sync>("headlessClasses") {
+        from(
+            sourceSets.main
+                .get()
+                .output.classesDirs
+        )
+        into(layout.buildDirectory.dir("classes/headless"))
+        exclude("com/jfoenix/**", "org/jackhuang/hmcl/ui/**")
+    }
+
+val headlessTest =
+    tasks.register<Test>("headlessTest") {
+        description = "Runs migrated launcher business tests without JavaFX or JFoenix"
+        group = "verification"
+        jvmArgs("--limit-modules=java.se,jdk.unsupported,jdk.zipfs,jdk.attach,jdk.crypto.ec")
+        systemProperty("java.awt.headless", "true")
+        systemProperty("hmcl.test.headless", "true")
+        testClassesDirs =
+            sourceSets.test
+                .get()
+                .output.classesDirs
+        dependsOn(headlessClasses)
+        classpath = (
+            sourceSets.test.get().runtimeClasspath -
+                sourceSets.main
+                    .get()
+                    .output.classesDirs
+        ).filter {
+            !it.name.contains("javafx", ignoreCase = true) &&
+                !it.name.contains("jfoenix", ignoreCase = true) &&
+                !it.name.startsWith("fx-gson")
+        } + files(headlessClasses)
+        include(
+            "org/jackhuang/hmcl/setting/GameDirectoryStateTest*",
+            "org/jackhuang/hmcl/setting/JsonSettingFileTest*",
+            "org/jackhuang/hmcl/setting/RuntimeStatePersistenceTest*",
+            "org/jackhuang/hmcl/setting/UserSettingsStateTest*",
+            "org/jackhuang/hmcl/setting/AuthlibInjectorServerMetadataCacheTest*",
+            "org/jackhuang/hmcl/setting/AccountStorageStateTest*",
+            "org/jackhuang/hmcl/setting/GameSettingsStateTest*",
+            "org/jackhuang/hmcl/setting/LauncherSettingsStateTest*",
+            "org/jackhuang/hmcl/setting/ThemeColorTest*",
+            "org/jackhuang/hmcl/setting/ProtectedPayloadTest*",
+            "org/jackhuang/hmcl/upgrade/UpdateCheckerTest*",
+            "org/jackhuang/hmcl/application/HeadlessBusinessRuntimeTest*",
+            "org/jackhuang/hmcl/terracotta/TerracottaStateTest*"
+        )
+        shouldRunAfter(tasks.test)
+    }
+
+tasks.check {
+    dependsOn(headlessTest)
 }
 
 // For IntelliJ IDEA
@@ -374,16 +468,30 @@ tasks.register<JavaExec>("run") {
     workingDir = rootProject.rootDir
 
     val vmOptions = parseToolOptions(providers.environmentVariable("HMCL_JAVA_OPTS").getOrElse("-Xmx1g"))
-    if (vmOptions.none { it.startsWith("-Dhmcl.offline.auth.restricted=") })
+    if (vmOptions.none { it.startsWith("-Dhmcl.offline.auth.restricted=") }) {
         vmOptions += "-Dhmcl.offline.auth.restricted=false"
+    }
 
     jvmArgs(vmOptions)
 
     val hmclJavaHome = providers.environmentVariable("HMCL_JAVA_HOME").orNull
     if (hmclJavaHome != null) {
         executable(
-            file(hmclJavaHome).resolve("bin")
-                .resolve(if (providers.systemProperty("os.name").orNull?.lowercase()?.startsWith("windows") ?: false) "java.exe" else "java")
+            file(hmclJavaHome)
+                .resolve("bin")
+                .resolve(
+                    if (providers
+                            .systemProperty("os.name")
+                            .orNull
+                            ?.lowercase()
+                            ?.startsWith("windows")
+                        ?: false
+                    ) {
+                        "java.exe"
+                    } else {
+                        "java"
+                    }
+                )
         )
     }
     val javaHomeProvider = providers.systemProperty("java.home")
@@ -398,27 +506,36 @@ tasks.register<JavaExec>("run") {
 
 val terracottaConfigFile = layout.projectDirectory.file("src/main/resources/assets/terracotta.json")
 
-val upgradeTerracottaConfig = tasks.register<TerracottaConfigUpgradeTask>("upgradeTerracottaConfig") {
-    version = libs.versions.terracotta
-    configFile = terracottaConfigFile
+val upgradeTerracottaConfig =
+    tasks.register<TerracottaConfigUpgradeTask>("upgradeTerracottaConfig") {
+        version = libs.versions.terracotta
+        configFile = terracottaConfigFile
 
-    classifiers = listOf(
-        "windows-x86_64", "windows-arm64",
-        "macos-x86_64", "macos-arm64",
-        "linux-x86_64", "linux-arm64", "linux-loongarch64", "linux-riscv64",
-        "freebsd-x86_64"
-    )
+        classifiers =
+            listOf(
+                "windows-x86_64",
+                "windows-arm64",
+                "macos-x86_64",
+                "macos-arm64",
+                "linux-x86_64",
+                "linux-arm64",
+                "linux-loongarch64",
+                "linux-riscv64",
+                "freebsd-x86_64"
+            )
 
-    downloadURL = $$"https://github.com/burningtnt/Terracotta/releases/download/v${version}/terracotta-${version}-${classifier}-pkg.tar.gz"
+        downloadURL =
+            $$"https://github.com/burningtnt/Terracotta/releases/download/v${version}/terracotta-${version}-${classifier}-pkg.tar.gz"
 
-    templateFile = layout.projectDirectory.file("terracotta-template.json")
-}
+        templateFile = layout.projectDirectory.file("terracotta-template.json")
+    }
 
-val validateTerracottaConfig = tasks.register<TerracottaConfigValidateTask>("validateTerracottaConfig") {
-    version = libs.versions.terracotta
-    configFile = terracottaConfigFile
-    upgradeTaskPath = upgradeTerracottaConfig.map { it.path }
-}
+val validateTerracottaConfig =
+    tasks.register<TerracottaConfigValidateTask>("validateTerracottaConfig") {
+        version = libs.versions.terracotta
+        configFile = terracottaConfigFile
+        upgradeTaskPath = upgradeTerracottaConfig.map { it.path }
+    }
 
 // Check Translations
 
@@ -444,24 +561,27 @@ tasks.register<SyncTranslations>("syncTranslations") {
 
 val generatedDir = layout.buildDirectory.dir("generated")
 
-val upsideDownTranslate = tasks.register<UpsideDownTranslate>("upsideDownTranslate") {
-    inputFile.set(layout.projectDirectory.file("src/main/resources/assets/lang/I18N.properties"))
-    outputFile.set(generatedDir.map { it.file("generated/i18n/I18N_en_Qabs.properties") })
-}
+val upsideDownTranslate =
+    tasks.register<UpsideDownTranslate>("upsideDownTranslate") {
+        inputFile.set(layout.projectDirectory.file("src/main/resources/assets/lang/I18N.properties"))
+        outputFile.set(generatedDir.map { it.file("generated/i18n/I18N_en_Qabs.properties") })
+    }
 
-val createLanguageList = tasks.register<CreateLanguageList>("createLanguageList") {
-    resourceBundleDir.set(layout.projectDirectory.dir("src/main/resources/assets/lang"))
-    resourceBundleBaseName.set("I18N")
-    additionalLanguages.set(listOf("en-Qabs"))
-    outputFile.set(generatedDir.map { it.file("languages.json") })
-}
+val createLanguageList =
+    tasks.register<CreateLanguageList>("createLanguageList") {
+        resourceBundleDir.set(layout.projectDirectory.dir("src/main/resources/assets/lang"))
+        resourceBundleBaseName.set("I18N")
+        additionalLanguages.set(listOf("en-Qabs"))
+        outputFile.set(generatedDir.map { it.file("languages.json") })
+    }
 
-val createLocaleNamesResourceBundle = tasks.register<CreateLocaleNamesResourceBundle>("createLocaleNamesResourceBundle") {
-    dependsOn(createLanguageList)
+val createLocaleNamesResourceBundle =
+    tasks.register<CreateLocaleNamesResourceBundle>("createLocaleNamesResourceBundle") {
+        dependsOn(createLanguageList)
 
-    languagesFile.set(createLanguageList.flatMap { it.outputFile })
-    outputDirectory.set(generatedDir.map { it.dir("generated/LocaleNames") })
-}
+        languagesFile.set(createLanguageList.flatMap { it.outputFile })
+        outputDirectory.set(generatedDir.map { it.dir("generated/LocaleNames") })
+    }
 
 // mcmod data
 

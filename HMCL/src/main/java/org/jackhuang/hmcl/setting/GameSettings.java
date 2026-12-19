@@ -7,10 +7,6 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonParseException;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableSet;
 import org.jackhuang.hmcl.game.*;
 import org.jackhuang.hmcl.java.JavaManager;
 import org.jackhuang.hmcl.java.JavaRuntime;
@@ -23,7 +19,9 @@ import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonSerializable;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jackhuang.hmcl.util.i18n.LocalizedText;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
@@ -31,6 +29,7 @@ import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.UnknownNullability;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.io.IOException;
 import java.lang.reflect.Type;
@@ -38,6 +37,10 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.InvalidPathException;
 import java.nio.file.Path;
 import java.util.Collection;
+import java.util.Collections;
+import java.util.LinkedHashSet;
+import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.function.Function;
@@ -50,7 +53,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 ///
 /// @author Glavo
 @NotNullByDefault
-public sealed abstract class GameSettings extends ObservableSetting {
+public sealed abstract class GameSettings extends JsonSetting {
     /// Suggested maximum heap memory in MiB.
     public static final int SUGGESTED_MEMORY;
 
@@ -72,16 +75,16 @@ public sealed abstract class GameSettings extends ObservableSetting {
         /// Creates an empty instance setting.
         public Instance() {
             tracker.markDirty(schema);
-            register();
+            registerStates();
         }
 
         /// The schema used by this instance game settings file.
         @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-        private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+        private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-        /// Returns the schema property.
-        public ObjectProperty<JsonSchema> schemaProperty() {
-            return schema;
+        /// Returns the schema as framework-independent read-only state.
+        public State<JsonSchema> schemaState() {
+            return schema.view();
         }
 
         /// Returns the schema used by this instance game settings file.
@@ -146,15 +149,44 @@ public sealed abstract class GameSettings extends ObservableSetting {
 
         /// Setting property names overridden by this instance.
         @SerializedName("overrideProperties")
-        private final ObservableSet<String> overrideProperties = FXCollections.observableSet();
+        private final MutableState<@Unmodifiable Set<String>> overrideProperties = new MutableState<>(Set.of());
 
-        /// Returns the overridden setting property names.
-        public ObservableSet<String> getOverrideProperties() {
-            return overrideProperties;
+        /// Returns an immutable snapshot of explicitly overridden field names.
+        public @Unmodifiable Set<String> getOverrideProperties() {
+            return overrideProperties.get();
+        }
+
+        /// Returns read-only override membership state for application and presentation observers.
+        public State<@Unmodifiable Set<String>> overridePropertiesState() {
+            return overrideProperties.view();
+        }
+
+        /// Enables or clears one direct override and returns whether membership changed.
+        public boolean setOverridden(String name, boolean overridden) {
+            AtomicBoolean changed = new AtomicBoolean();
+            overrideProperties.update(current -> {
+                Set<String> updated = new LinkedHashSet<>(current);
+                changed.set(overridden ? updated.add(name) : updated.remove(name));
+                return changed.get() ? Collections.unmodifiableSet(updated) : current;
+            });
+            return changed.get();
+        }
+
+        /// Enables a group of overrides with one committed membership snapshot.
+        public void addOverrides(Collection<String> names) {
+            overrideProperties.update(current -> {
+                Set<String> updated = new LinkedHashSet<>(current);
+                return updated.addAll(names) ? Collections.unmodifiableSet(updated) : current;
+            });
+        }
+
+        /// Replaces override markers during migration or a grouped settings command.
+        public void setOverrideProperties(Collection<String> names) {
+            overrideProperties.set(Collections.unmodifiableSet(new LinkedHashSet<>(names)));
         }
 
         /// JSON adapter for instance settings.
-        public static final class Adapter extends ObservableSetting.Adapter<Instance> {
+        public static final class Adapter extends JsonSetting.Adapter<Instance> {
             @Override
             protected Instance createInstance() {
                 return new Instance();
@@ -168,13 +200,13 @@ public sealed abstract class GameSettings extends ObservableSetting {
     public static final class Preset extends GameSettings {
         /// Creates a preset with the given identity.
         public Preset(GameSettingsPresetID id) {
-            register();
+            registerStates();
             this.id.setValue(Objects.requireNonNull(id));
         }
 
         /// Creates a preset with the given identity.
         private Preset() {
-            register();
+            registerStates();
         }
 
         /// The stable preset ID.
@@ -215,7 +247,7 @@ public sealed abstract class GameSettings extends ObservableSetting {
         }
 
         /// JSON adapter for presets.
-        public static final class Adapter extends ObservableSetting.Adapter<@Nullable Preset> {
+        public static final class Adapter extends JsonSetting.Adapter<Preset> {
             @Override
             protected Preset createInstance() {
                 return new Preset();

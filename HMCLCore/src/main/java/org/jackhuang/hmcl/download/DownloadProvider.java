@@ -41,11 +41,12 @@ import java.util.stream.Collectors;
 import static org.jackhuang.hmcl.util.gson.JsonUtils.listTypeOf;
 
 @NotNullByDefault
-public class DownloadProvider {
+public class DownloadProvider implements DownloadSource {
 
     private static final VarHandle VERSION_LIST_STATES_HANDLE = MethodHandles.arrayElementVarHandle(VersionListState[].class);
     private final @Nullable VersionListState[] versionListStates = new VersionListState[GameComponentType.ALL.size()];
 
+    @Override
     public boolean hasType(GameComponentType type) {
         return switch (type) {
             case GAME, OPTIFINE, NEO_FORGE, LITELOADER -> true;
@@ -53,6 +54,7 @@ public class DownloadProvider {
         };
     }
 
+    @Override
     public @Unmodifiable Task<ComponentRemoteVersionList<?>> getVersionsAsync(
             GameComponentType type,
             @Nullable GameVersionNumber gameVersion,
@@ -284,6 +286,7 @@ public class DownloadProvider {
         return DownloadCandidates.of(CleanroomRemoteVersion.LOADER_LIST_URL);
     }
 
+    @Override
     public DownloadCandidates getDownloadCandidates(String baseURL) {
         return getDownloadCandidates(List.of(baseURL));
     }

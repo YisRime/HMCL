@@ -19,7 +19,6 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
-import java.util.regex.Pattern;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -47,11 +46,6 @@ public record ThemePackManifest(
     /// JSON schema for the current manifest format.
     public static final JsonSchema CURRENT_SCHEMA =
             new JsonSchema("theme-pack", new JsonSchema.Version(1, 0, 0));
-
-    /// Package and theme ID format used by theme-pack manifests.
-    private static final Pattern PACKAGE_ID_PATTERN = Pattern.compile(
-            "[A-Za-z0-9][A-Za-z0-9_-]*(\\.[A-Za-z0-9][A-Za-z0-9_-]*)*"
-    );
 
     /// Creates a theme-pack manifest.
     ///
@@ -228,21 +222,12 @@ public record ThemePackManifest(
 
     /// Returns a package ID matching the theme-pack ID format.
     static String requirePackageId(String value) {
-        return requireId(value, "id", "Theme-pack manifest ID must follow package ID format: ");
+        return ThemeIdentifiers.requirePackageId(value);
     }
 
     /// Returns a theme ID matching the theme-pack ID format.
     static String requireThemeId(String value) {
-        return requireId(value, "theme id", "Theme ID must follow package ID format: ");
-    }
-
-    /// Returns an ID matching the theme-pack ID format.
-    private static String requireId(String value, String field, String messagePrefix) {
-        String id = requireNonBlank(value, field);
-        if (!PACKAGE_ID_PATTERN.matcher(id).matches()) {
-            throw new IllegalArgumentException(messagePrefix + value);
-        }
-        return id;
+        return ThemeIdentifiers.requireThemeId(value);
     }
 
     static final class Adapter implements JsonSerializer<@Nullable ThemePackManifest>,

@@ -2,8 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.download;
 
+import org.jackhuang.hmcl.application.ModpackApplication;
+import org.jackhuang.hmcl.application.InstanceApplication;
+
 import javafx.application.Platform;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.modpack.Modpack;
 import org.jackhuang.hmcl.modpack.server.ServerModpackManifest;
 import org.jackhuang.hmcl.ui.Controllers;
@@ -41,17 +44,17 @@ public final class RemoteModpackPage extends ModpackPage {
         versionProperty.set(manifest.getVersion());
         authorProperty.set(manifest.getAuthor());
 
-        HMCLGameRepository repository = controller.getSettings().get(ModpackPage.REPOSITORY);
+        ManagedGameRepository repository = controller.getSettings().get(ModpackPage.REPOSITORY);
         String name = controller.getSettings().get(MODPACK_NAME);
         if (name != null) {
             txtModpackName.setText(name);
             txtModpackName.setDisable(true);
         } else {
-            txtModpackName.setText(LocalModpackPage.processModpackName(manifest.getName()));
+            txtModpackName.setText(ModpackApplication.processModpackName(manifest.getName()));
             txtModpackName.getValidators().addAll(
                     new RequiredValidator(),
                     new Validator(i18n("install.new_game.already_exists"), str -> !repository.instanceIdConflicts(str)),
-                    new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId));
+                    new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId));
         }
 
         btnDescription.setVisible(StringUtils.isNotBlank(manifest.getDescription()));

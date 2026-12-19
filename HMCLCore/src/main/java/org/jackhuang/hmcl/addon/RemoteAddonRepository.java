@@ -14,6 +14,9 @@ import java.util.stream.Stream;
 
 public interface RemoteAddonRepository {
 
+    /// Returns the stable identifier of the remote source (for example `modrinth` or `curseforge`).
+    String getSourceId();
+
     String getApiBaseUrl();
 
     String getBaseUrl();

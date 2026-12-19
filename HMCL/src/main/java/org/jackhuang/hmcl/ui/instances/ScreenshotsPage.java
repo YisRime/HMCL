@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+import org.jackhuang.hmcl.application.ScreenshotApplication;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXDialogLayout;
 import com.jfoenix.controls.JFXListView;
@@ -17,12 +20,13 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.image.ImageLoaders;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
 import org.jackhuang.hmcl.setting.BackgroundType;
 import org.jackhuang.hmcl.setting.LauncherSettings;
-import org.jackhuang.hmcl.setting.SettingsManager;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
@@ -30,7 +34,7 @@ import org.jackhuang.hmcl.ui.animation.TransitionPane;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.javafx.ItemPropertyAsyncCache;
+import org.jackhuang.hmcl.ui.binding.ItemPropertyAsyncCache;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -42,7 +46,6 @@ import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Instant;
 import java.time.ZoneId;
 import java.util.*;
-import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
@@ -58,9 +61,10 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
 
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
 
+    private @Nullable ManagedGameInstance gameInstance;
     private @Nullable Path screenshotsDir;
 
-    public ScreenshotsPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public ScreenshotsPage(ObservableValue<? extends InstanceReference> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
 
         listenerHolder.add(FXUtils.onWeakChangeAndOperate(instanceContext, current -> {
@@ -142,10 +146,11 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
         }
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
-        HMCLGameInstance gameInstance = instance.instance();
+    public void loadInstance(InstanceReference instance) {
+        ManagedGameInstance gameInstance = instance.instance();
         if (gameInstance == null) return;
-        screenshotsDir = gameInstance.getRunDirectory().resolve("screenshots");
+        this.gameInstance = gameInstance;
+        screenshotsDir = ScreenshotApplication.getDirectory(gameInstance);
         refresh();
     }
 
@@ -153,11 +158,13 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
         if (screenshotsDir == null) return;
         setLoading(true);
         Task.supplyAsync(Schedulers.io(), () -> {
-            if (screenshotsDir == null) return List.<Screenshot>of();
-            try (Stream<Path> stream = Files.list(screenshotsDir)) {
-                return stream.map(Screenshot::fromFile).filter(Objects::nonNull).sorted(Comparator.reverseOrder()).toList();
-            }
-        }).whenCompleteAsync(Schedulers.javafx(), (list, exception) -> {
+            ManagedGameInstance current = gameInstance;
+            if (current == null) return List.<Screenshot>of();
+            return ScreenshotApplication.list(current).stream()
+                    .map(Screenshot::fromFile)
+                    .filter(Objects::nonNull)
+                    .toList();
+        }).whenCompleteAsync(FXExecutors.executor(), (list, exception) -> {
             if (exception != null) {
                 LOG.warning("Failed to load screenshots in: " + screenshotsDir, exception);
                 getItems().clear();
@@ -174,7 +181,7 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
 
     private void deleteAt(Path path) {
         try {
-            Files.deleteIfExists(path);
+            ScreenshotApplication.delete(path);
         } catch (IOException e) {
             LOG.warning("Failed to delete screenshot: " + path, e);
         }
@@ -191,9 +198,10 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
     }
 
     private void clear() {
-        if (screenshotsDir == null) return;
-        try (var stream = Files.list(screenshotsDir)) {
-            stream.filter(Screenshot::isFileScreenshot).forEach(this::deleteAt);
+        ManagedGameInstance current = gameInstance;
+        if (current == null) return;
+        try {
+            ScreenshotApplication.clear(current);
         } catch (IOException e) {
             LOG.warning("Failed to clear screenshots at: " + screenshotsDir, e);
         }
@@ -234,7 +242,7 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
         private @Nullable Image fullImage;
 
         public static boolean isFileScreenshot(Path path) {
-            return Files.isRegularFile(path) && "png".equalsIgnoreCase(FileUtils.getExtension(path));
+            return ScreenshotApplication.isScreenshotFile(path);
         }
 
         public static Screenshot fromFile(Path path) {
@@ -431,9 +439,9 @@ public final class ScreenshotsPage extends ListPaneBase<ScreenshotsPage.Screensh
             JFXButton setAsBgButton = new JFXButton(i18n("screenshots.set_as_bg"));
             setAsBgButton.getStyleClass().add("dialog-accept");
             setAsBgButton.setOnAction(e -> {
-                SettingsManager.settings().getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_BACKGROUND);
-                SettingsManager.settings().backgroundTypeProperty().set(BackgroundType.CUSTOM);
-                SettingsManager.settings().customBackgroundImagePathProperty().set(screenshot.getPath().toString());
+                SettingsApplication.settings().setThemeAppearanceOverridden(LauncherSettings.THEME_APPEARANCE_BACKGROUND, true);
+                SettingsApplication.settings().backgroundTypeProperty().set(BackgroundType.CUSTOM);
+                SettingsApplication.settings().customBackgroundImagePathProperty().set(screenshot.getPath().toString());
             });
 
             JFXButton copyButton = new JFXButton(i18n("menu.copy"));

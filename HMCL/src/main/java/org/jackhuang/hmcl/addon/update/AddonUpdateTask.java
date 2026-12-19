@@ -16,6 +16,7 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.Collection;
 import java.util.List;
 
@@ -26,7 +27,7 @@ public class AddonUpdateTask extends Task<Void> {
     private static final TaskStage STAGE = new TaskStage.Simple("addon.check_update.confirm");
 
     private final Collection<Task<?>> dependents = new ArrayList<>();
-    private final List<LocalAddonFile<?>> failedAddons = new ArrayList<>();
+    private final List<LocalAddonFile<?>> failedAddons = Collections.synchronizedList(new ArrayList<>());
 
     public AddonUpdateTask(DownloadProvider downloadProvider, Path addonDirectory, List<AddonUpdate> addons) {
         for (AddonUpdate addon : addons) {
@@ -44,9 +45,9 @@ public class AddonUpdateTask extends Task<Void> {
                     .thenComposeAsync(tempFile ->
                             new FileDownloadTask(downloadProvider.getDownloadCandidates(remote.file().url()), tempFile)
                                     .setName(remote.name())
-                                    .thenRunAsync(Schedulers.javafx(), () -> local.setOld(true))
+                                    .thenRunAsync(Schedulers.io(), () -> local.setOld(true))
                                     .thenRunAsync(Schedulers.io(), () -> Files.move(tempFile, targetFile))
-                                    .whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+                                    .whenCompleteAsync(Schedulers.io(), (ignored, exception) -> {
                                         try {
                                             Files.deleteIfExists(tempFile);
                                         } catch (Exception e) {
@@ -68,7 +69,7 @@ public class AddonUpdateTask extends Task<Void> {
                                             }
                                         }
                                     })
-                    ).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+                    ).whenCompleteAsync(Schedulers.io(), (ignored, exception) -> {
                         if (exception != null) {
                             LOG.warning("Failed to update addon", exception);
                             failedAddons.add(local);

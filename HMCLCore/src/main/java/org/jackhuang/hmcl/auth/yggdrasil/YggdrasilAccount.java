@@ -3,11 +3,11 @@
 package org.jackhuang.hmcl.auth.yggdrasil;
 
 import com.google.gson.JsonObject;
-import javafx.beans.binding.ObjectBinding;
 import org.glavo.uuid.UUIDs;
 import org.jackhuang.hmcl.auth.*;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
+import org.jackhuang.hmcl.util.state.State;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.nio.file.Path;
 import java.util.*;
@@ -44,7 +44,10 @@ public abstract class YggdrasilAccount extends ClassicAccount {
                 throw new NoCharacterException();
             }
 
-            GameProfile characterToSelect = selector.select(service, acquiredSession.getAvailableProfiles());
+            List<CharacterSelector.Choice> choices = acquiredSession.getAvailableProfiles().stream()
+                    .map(profile -> new CharacterSelector.Choice(profile, getTextures(profile.getId())))
+                    .toList();
+            GameProfile characterToSelect = selector.select(choices);
 
             session = service.refresh(
                     acquiredSession.getAccessToken(),
@@ -60,13 +63,9 @@ public abstract class YggdrasilAccount extends ClassicAccount {
         addProfilePropertiesListener();
     }
 
-    private ObjectBinding<Optional<CompleteGameProfile>> profilePropertiesBinding;
+    /// Observes cached profile updates without issuing a query or retaining this account in the service cache.
     private void addProfilePropertiesListener() {
-        // binding() is thread-safe
-        // hold the binding so that it won't be garbage-collected
-        profilePropertiesBinding = service.getProfileRepository().binding(profileID, true);
-        // and it's safe to add a listener to an ObjectBinding which does not have any listener attached before (maybe tricky)
-        profilePropertiesBinding.addListener((a, b, c) -> this.invalidate());
+        invalidateWhenChanged(service.getProfileRepository().state(profileID, true));
     }
 
     @Override
@@ -177,18 +176,31 @@ public abstract class YggdrasilAccount extends ClassicAccount {
         service.getProfileRepository().invalidate(profileID);
     }
 
+    /// Returns immutable texture metadata derived from asynchronously refreshed profile data.
     @Override
-    public ObjectBinding<Optional<Map<TextureType, Texture>>> getTextures() {
-        return BindingMapping.of(service.getProfileRepository().binding(getProfileID()))
+    public State<Optional<@Unmodifiable Map<TextureType, Texture>>> getTextures() {
+        return service.getProfileRepository().state(getProfileID())
                 .map(profile -> profile.flatMap(it -> {
                     try {
-                        return YggdrasilService.getTextures(it);
+                        return YggdrasilService.getTextures(it).map(Map::copyOf);
                     } catch (ServerResponseMalformedException e) {
                         LOG.warning("Failed to parse texture payload", e);
                         return Optional.empty();
                     }
                 }));
 
+    }
+
+    /// Returns framework-independent texture metadata for a profile id.
+    private State<Optional<Map<TextureType, Texture>>> getTextures(UUID profileId) {
+        return service.getProfileRepository().state(profileId)
+                .map(profile -> profile.flatMap(it -> {
+                    try {
+                        return YggdrasilService.getTextures(it).map(Map::copyOf);
+                    } catch (ServerResponseMalformedException e) {
+                        return Optional.empty();
+                    }
+                }));
     }
 
     @Override

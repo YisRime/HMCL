@@ -9,7 +9,8 @@ import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.Background;
 import javafx.scene.layout.BackgroundFill;
 import javafx.scene.paint.Color;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.construct.SpinnerPane;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
@@ -33,7 +34,7 @@ public final class WebPage extends SpinnerPane implements DecoratorPage {
             renderer.appendDescription(content);
             renderer.mergeLineBreaks();
             return renderer.render();
-        }).whenCompleteAsync(Schedulers.javafx(), ((result, exception) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), ((result, exception) -> {
             if (exception == null) {
                 ScrollPane scrollPane = new ScrollPane();
                 scrollPane.setFitToWidth(true);

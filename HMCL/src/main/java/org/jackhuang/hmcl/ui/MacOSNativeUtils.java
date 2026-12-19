@@ -4,7 +4,7 @@ package org.jackhuang.hmcl.ui;
 
 import com.sun.jna.Pointer;
 import javafx.beans.property.ReadOnlyBooleanProperty;
-import org.jackhuang.hmcl.theme.Themes;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.util.platform.macos.ObjectiveCRuntime;
 import org.jetbrains.annotations.Nullable;
 

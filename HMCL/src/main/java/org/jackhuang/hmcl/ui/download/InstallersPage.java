@@ -2,11 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.download;
 
-import org.jackhuang.hmcl.download.DownloadProvider;
-import org.jackhuang.hmcl.download.ComponentRemoteVersion;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.application.DownloadApplication.DownloadVersion;
+import org.jackhuang.hmcl.application.InstanceApplication;
+
+import org.jackhuang.hmcl.download.DownloadSource;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.InstallerItem;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
@@ -14,7 +17,6 @@ import org.jackhuang.hmcl.ui.construct.RequiredValidator;
 import org.jackhuang.hmcl.ui.construct.Validator;
 import org.jackhuang.hmcl.ui.wizard.WizardController;
 import org.jackhuang.hmcl.util.SettingsMap;
-import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 
 import static javafx.beans.binding.Bindings.createBooleanBinding;
@@ -24,13 +26,13 @@ public class InstallersPage extends AbstractInstallersPage {
 
     private boolean isNameModifiedByUser = false;
 
-    public InstallersPage(WizardController controller, HMCLGameRepository repository, GameVersionNumber gameVersion, DownloadProvider downloadProvider) {
+    public InstallersPage(WizardController controller, ManagedGameRepository repository, GameVersionNumber gameVersion, DownloadSource downloadProvider) {
         super(controller, gameVersion, downloadProvider);
 
         txtName.getValidators().addAll(
                 new RequiredValidator(),
                 new Validator(i18n("install.new_game.already_exists"), str -> !repository.instanceIdConflicts(str)),
-                new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId));
+                new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId));
         installable.bind(createBooleanBinding(txtName::validate, txtName.textProperty()));
 
         txtName.textProperty().addListener((obs, oldText, newText) -> isNameModifiedByUser = true);
@@ -38,11 +40,11 @@ public class InstallersPage extends AbstractInstallersPage {
 
     @Override
     public String getTitle() {
-        return ((ComponentRemoteVersion) controller.getSettings().get("game")).getGameVersion().toString();
+        return ((DownloadVersion) controller.getSettings().get("game")).gameVersion().toString();
     }
 
     private String getVersion(String id) {
-        return I18n.getDisplayVersion((ComponentRemoteVersion) controller.getSettings().get(id));
+        return DownloadApplication.getDisplayVersion((DownloadVersion) controller.getSettings().get(id));
     }
 
     protected void reload() {

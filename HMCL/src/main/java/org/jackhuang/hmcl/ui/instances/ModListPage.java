@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
 import com.jfoenix.controls.*;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -9,7 +11,6 @@ import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
-import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.beans.value.ObservableValue;
 import javafx.collections.FXCollections;
@@ -32,39 +33,35 @@ import javafx.scene.text.Text;
 import javafx.scene.text.TextFlow;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.addon.AddonLoader;
-import org.jackhuang.hmcl.addon.AddonProjectInfoRegistry;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.addon.RemoteAddonRepository;
-import org.jackhuang.hmcl.addon.mod.LocalModFile;
 import org.jackhuang.hmcl.addon.mod.ModLoaderType;
-import org.jackhuang.hmcl.addon.mod.ModManager;
 import org.jackhuang.hmcl.addon.mod.ModProjectInfo;
-import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
-import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
-import org.jackhuang.hmcl.addon.update.AddonCheckUpdatesTask;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.image.ImageLoaders;
-import org.jackhuang.hmcl.setting.DownloadProviders;
+import org.jackhuang.hmcl.application.AddonApplication;
+import org.jackhuang.hmcl.application.ContentApplication;
+import org.jackhuang.hmcl.application.ContentApplication.ModEntry;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
+import org.jackhuang.hmcl.application.DownloadApplication;
 import org.jackhuang.hmcl.setting.GameDirectory;
 import org.jackhuang.hmcl.setting.GameInstanceIconType;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.util.Lazy;
-import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.NetworkUtils;
-import org.jackhuang.hmcl.util.javafx.ItemPropertyAsyncCache;
+import org.jackhuang.hmcl.ui.binding.ItemPropertyAsyncCache;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
 
@@ -109,8 +106,8 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
     private final ReentrantLock lock = new ReentrantLock();
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
 
-    private ModManager modManager;
-    private @Nullable HMCLGameInstance gameInstance;
+    private @Nullable ManagedGameInstance loadedInstance;
+    private @Nullable ManagedGameInstance gameInstance;
 
     final EnumSet<ModLoaderType> supportedLoaders = EnumSet.noneOf(ModLoaderType.class);
 
@@ -119,17 +116,21 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
     /// Creates a mod list that reloads when `instanceContext` changes.
     ///
     /// @param instanceContext the parent page's instance property
-    public ModListPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public ModListPage(ObservableValue<? extends InstanceReference> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
-        FXUtils.applyDragListener(this, it -> ModManager.MOD_EXTENSIONS.contains(FileUtils.getExtension(it).toLowerCase(Locale.ROOT)), mods -> {
+        FXUtils.applyDragListener(this, ContentApplication::isModFile, mods -> {
+            @Nullable ManagedGameInstance instance = gameInstance;
+            if (instance == null) {
+                return;
+            }
             mods.forEach(it -> {
                 try {
-                    modManager.addMod(it);
+                    ContentApplication.addMod(instance, it);
                 } catch (IOException | IllegalArgumentException e) {
                     LOG.warning("Unable to parse mod file " + it, e);
                 }
             });
-            loadMods(modManager);
+            loadMods(instance);
         });
 
         listenerHolder.add(FXUtils.onWeakChangeAndOperate(instanceContext, current -> {
@@ -297,50 +298,50 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
     public void refresh() {
         if (isLoading()) return;
-
-        loadMods(modManager);
+        @Nullable ManagedGameInstance instance = gameInstance;
+        if (instance != null) {
+            loadMods(instance);
+        }
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
+    public void loadInstance(InstanceReference instance) {
         this.gameInstance = instance.instance();
         if (gameInstance == null) {
             return;
         }
 
-        loadMods(gameInstance.getModManager());
+        loadMods(gameInstance);
     }
 
-    private void loadMods(ModManager modManager) {
+    private void loadMods(ManagedGameInstance instance) {
         long requestId = ++modLoadRequestId;
 
         setLoading(true);
 
-        if (this.modManager != modManager) {
+        if (this.loadedInstance != instance) {
             sourceItems.clear();
         }
-        this.modManager = modManager;
+        this.loadedInstance = instance;
 
         CompletableFuture.supplyAsync(() -> {
             lock.lock();
             try {
-                modManager.refresh();
-                return modManager.getLocalFiles().stream().map(ModInfoObject::new).toList();
+                return ContentApplication.loadMods(instance);
             } catch (IOException e) {
                 throw new UncheckedIOException(e);
             } finally {
                 lock.unlock();
             }
-        }, Schedulers.io()).whenCompleteAsync((list, exception) -> {
-            if (this.modManager != modManager || requestId != modLoadRequestId) {
+        }, Schedulers.io()).whenCompleteAsync((snapshot, exception) -> {
+            if (this.loadedInstance != instance || requestId != modLoadRequestId) {
                 return;
             }
 
             try {
-                supportedLoaders.clear();
-                supportedLoaders.addAll(modManager.getSupportedLoaders());
-
                 if (exception == null) {
-                    sourceItems.setAll(list);
+                    supportedLoaders.clear();
+                    supportedLoaders.addAll(snapshot.supportedLoaders());
+                    sourceItems.setAll(snapshot.files().stream().map(ModInfoObject::new).toList());
                 } else {
                     LOG.warning("Failed to load mods", exception);
                     sourceItems.clear();
@@ -348,7 +349,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             } finally {
                 setLoading(false);
             }
-        }, Schedulers.javafx());
+        }, FXExecutors.executor());
     }
 
     public void add() {
@@ -359,6 +360,11 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
         if (res == null) return;
 
+        @Nullable ManagedGameInstance instance = gameInstance;
+        if (instance == null) {
+            return;
+        }
+
         // It's guaranteed that succeeded and failed are thread safe here.
         List<String> succeeded = new ArrayList<>(res.size());
         List<String> failed = new ArrayList<>();
@@ -366,7 +372,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         Task.runAsync(() -> {
             for (Path file : res) {
                 try {
-                    modManager.addMod(file);
+                    ContentApplication.addMod(instance, file);
                     succeeded.add(FileUtils.getName(file));
                 } catch (Exception e) {
                     LOG.warning("Unable to add mod " + file, e);
@@ -375,14 +381,14 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                     // Actually addMod will not throw exceptions because FileChooser has already filtered files.
                 }
             }
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, failureCause) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (ignored, failureCause) -> {
             List<String> prompt = new ArrayList<>(1);
             if (!succeeded.isEmpty())
                 prompt.add(i18n("mods.add.success", String.join(", ", succeeded)));
             if (!failed.isEmpty())
                 prompt.add(i18n("mods.add.failed", String.join(", ", failed)));
             Controllers.dialog(String.join("\n", prompt), i18n("mods.add"));
-            loadMods(modManager);
+            loadMods(instance);
         }).start();
     }
 
@@ -393,13 +399,16 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                 .map(ModInfoObject::getModInfo)
                 .forEach(info -> {
                     try {
-                        info.delete();
+                        ContentApplication.deleteMod(info);
                     } catch (IOException e) {
                         failed.add(info.getFile().toString());
                         LOG.warning("Failed to delete mod \"" + info.getId() + "\"", e);
                     }
                 });
-        loadMods(modManager);
+        @Nullable ManagedGameInstance instance = gameInstance;
+        if (instance != null) {
+            loadMods(instance);
+        }
         if (!failed.isEmpty())
             Controllers.dialog(i18n("mods.delete.failed") + "\n" + String.join(",\n", failed),
                     i18n("message.error"), MessageDialogPane.MessageType.ERROR);
@@ -412,7 +421,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                 .map(ModInfoObject::getModInfo)
                 .forEach(info -> {
                     try {
-                        info.setActive(enabled);
+                        ContentApplication.setModActive(info, enabled);
                     } catch (IOException e) {
                         failed.add(info.getFile().toString());
                     }
@@ -433,25 +442,25 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
     /// Does nothing while the list is loading or no instance is selected.
     ///
     /// @param mods the mods to check
-    public void checkUpdates(Collection<LocalModFile> mods) {
+    public void checkUpdates(Collection<ModEntry> mods) {
         Objects.requireNonNull(mods);
-        @Nullable HMCLGameInstance gameInstance = this.gameInstance;
+        @Nullable ManagedGameInstance gameInstance = this.gameInstance;
         if (isLoading() || gameInstance == null) {
             return;
         }
 
-        Path modDirectory = gameInstance.getModManager().getDirectory();
+        Path modDirectory = ContentApplication.getModDirectory(gameInstance);
         Runnable action = () -> Controllers.taskDialog(Task
                         .composeOptionalAsync(() -> {
                             GameVersionNumber version = gameInstance.getVersion();
                             if (version != GameVersionNumber.unknown()) {
-                                return new AddonCheckUpdatesTask(DownloadProviders.getDownloadProvider(), version.toString(), mods);
+                                return AddonApplication.checkUpdates(DownloadApplication.getDownloadSource(), version.toString(), mods);
                             } else {
                                 LOG.warning("Failed to check for updates, due to unable to get instance game version");
                                 return null;
                             }
                         })
-                        .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                        .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                             if (exception instanceof CancellationException) return;
                             if (exception != null || result == null) {
                                 Controllers.dialog(i18n("addon.check_update.failed_check"), i18n("message.failed"), MessageDialogPane.MessageType.ERROR);
@@ -459,10 +468,10 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                             } else if (result.commonUpdates().isEmpty()) {
                                 Controllers.dialog(i18n("addon.check_update.empty"));
                             } else {
-                                Controllers.navigateForward(new AddonUpdatesPage(DownloadProviders.getDownloadProvider(), modDirectory, result));
+                                Controllers.navigateForward(new AddonUpdatesPage(DownloadApplication.getDownloadSource(), modDirectory, result));
                             }
                         })
-                        .withStageHints(AddonCheckUpdatesTask.STAGE),
+                        .withStageHints(AddonApplication.CHECK_UPDATES_STAGE),
                 i18n("addon.check_update"), TaskCancellationAction.NORMAL);
 
         if (gameInstance.isModpack()) {
@@ -483,9 +492,13 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         Controllers.navigate(Controllers.getDownloadPage());
     }
 
-    public void rollback(LocalModFile from, LocalModFile to) {
+    public void rollback(ModEntry from, ModEntry to) {
+        @Nullable ManagedGameInstance instance = gameInstance;
+        if (instance == null) {
+            return;
+        }
         try {
-            modManager.rollback(from, to);
+            ContentApplication.rollbackMod(instance, from, to);
             refresh();
         } catch (IOException ex) {
             Controllers.showToast(i18n("message.failed"));
@@ -496,7 +509,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         return gameInstance != null ? gameInstance.getRepository().getGameDirectory() : null;
     }
 
-    public HMCLGameRepository getRepository() {
+    public ManagedGameRepository getRepository() {
         return gameInstance != null ? gameInstance.getRepository() : null;
     }
 
@@ -533,7 +546,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             }
 
             filteredItems.setPredicate(item -> {
-                LocalModFile modInfo = item.getModInfo();
+                ModEntry modInfo = item.getModInfo();
                 return predicate.test(modInfo.getFileName())
                         || predicate.test(modInfo.getName())
                         || predicate.test(modInfo.getVersion())
@@ -546,20 +559,20 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
     }
 
     public static final class ModInfoObject {
-        private final LocalModFile localModFile;
+        private final ModEntry localModFile;
         /// Matching project metadata, or null if the local mod cannot be identified.
         private final @Nullable ModProjectInfo projectInfo;
 
         private final ItemPropertyAsyncCache<Image, ModInfoObject> iconCache;
 
-        ModInfoObject(LocalModFile localModFile) {
+        ModInfoObject(ModEntry localModFile) {
             this.localModFile = localModFile;
-            this.projectInfo = AddonProjectInfoRegistry.MOD.getInfo(localModFile.getId(), localModFile.getName());
+            this.projectInfo = AddonApplication.getModProjectInfo(localModFile.getId(), localModFile.getName());
 
             this.iconCache = new ItemPropertyAsyncCache.Soft<>(this, this::loadIcon, this::getDefaultIcon);
         }
 
-        public LocalModFile getModInfo() {
+        public ModEntry getModInfo() {
             return localModFile;
         }
 
@@ -569,7 +582,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         }
 
         private Image getDefaultIcon() {
-            return GameInstanceIconType.getIconType(this.localModFile.getModLoaderType()).getIcon();
+            return InstanceIcons.bundled(GameInstanceIconType.getIconType(this.localModFile.getModLoaderType()));
         }
 
         /// Loads the icon, using the default icon if it is absent or invalid.
@@ -586,7 +599,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         ///
         /// @param modInfo the installed mod to display
         /// @param gameInstance the instance to use for downloads opened from this dialog
-        ModInfoDialog(ModInfoObject modInfo, HMCLGameInstance gameInstance) {
+        ModInfoDialog(ModInfoObject modInfo, ManagedGameInstance gameInstance) {
             HBox titleContainer = new HBox();
             titleContainer.setSpacing(8);
             titleContainer.setPadding(new Insets(0, 0, 12, 0));
@@ -629,7 +642,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             titleContainer.getChildren().setAll(imageContainer, details);
             setHeading(titleContainer);
 
-            Label description = new Label(modInfo.getModInfo().getDescription().toString());
+            Label description = new Label(modInfo.getModInfo().getDescriptionText());
             description.setWrapText(true);
             FXUtils.copyOnDoubleClick(description);
 
@@ -647,22 +660,15 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
             Set<String> displayedLoaders = new LinkedHashSet<>();
             if (StringUtils.isNotBlank(modInfo.getModInfo().getId())) {
-                for (Pair<String, ? extends RemoteAddonRepository> item : Arrays.asList(
-                        pair("addon.curseforge", CurseForgeRemoteAddonRepository.getInstance()),
-                        pair("addon.modrinth", ModrinthRemoteAddonRepository.getInstance())
-                )) {
-                    RemoteAddonRepository repository = item.getValue();
-                    JFXHyperlink button = new JFXHyperlink(i18n(item.getKey()));
+                for (RemoteAddon.Source source : List.of(RemoteAddon.Source.CURSEFORGE, RemoteAddon.Source.MODRINTH)) {
+                    AddonApplication.AddonSource repository = AddonApplication.getSource(source);
+                    JFXHyperlink button = new JFXHyperlink(i18n(source == RemoteAddon.Source.CURSEFORGE ? "addon.curseforge" : "addon.modrinth"));
                     Task.runAsync(() -> {
                         Optional<RemoteAddon.Version> versionOptional = repository.getRemoteVersionByLocalFile(modInfo.getModInfo().getFile());
                         if (versionOptional.isPresent()) {
-                            RemoteAddon remoteAddon = repository.getAddonById(DownloadProviders.getDownloadProvider(), versionOptional.get().projectId());
+                            RemoteAddon remoteAddon = repository.getAddonById(DownloadApplication.getDownloadSource(), versionOptional.get().projectId());
                             FXUtils.runInFX(() -> {
-                                Set<String> tags = new LinkedHashSet<>();
-                                for (AddonLoader loader : versionOptional.get().loaders()) {
-                                    String tag = I18n.translateLoaderName(loader);
-                                    if (tag != null) tags.add(tag);
-                                }
+                                Set<String> tags = new LinkedHashSet<>(AddonApplication.getLoaderDisplayNames(versionOptional.get()));
                                 for (String tag : tags) {
                                     if (displayedLoaders.add(tag)) {
                                         Label label = new Label(tag);
@@ -675,7 +681,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                                     fireEvent(new DialogCloseEvent());
                                     Controllers.navigate(new DownloadPage(
                                             new DownloadListPage(RemoteAddon.Type.MOD, repository),
-                                            remoteAddon, HMCLGameInstance.Optional.of(gameInstance),
+                                            remoteAddon, InstanceReference.of(gameInstance),
                                             org.jackhuang.hmcl.ui.download.DownloadPage.FOR_MOD));
                                 });
                                 button.setDisable(false);
@@ -735,15 +741,16 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         private final JFXButton infoButton = FXUtils.newToggleButton4(SVG.INFO);
         private final JFXSwitch activeSwitch = new JFXSwitch();
 
-        /// Synchronizes row visuals and switch selection when the observed mod's active state changes.
+        /// Binding owned by this reusable row; detached before another mod is displayed.
+        private @Nullable FXStateBinding<Boolean> observedActiveProperty;
+
+        /// Synchronizes row visuals and switch selection on the JavaFX thread.
         private final InvalidationListener activeListener = obs -> {
-            @Nullable ModInfoObject item = getItem();
-            if (item != null) {
-                updateActiveState(item.getModInfo().isActive());
-            }
+            @Nullable FXStateBinding<Boolean> active = observedActiveProperty;
+            if (active != null)
+                updateActiveState(active.get());
         };
         private final WeakInvalidationListener weakActiveListener = new WeakInvalidationListener(activeListener);
-        private @Nullable ReadOnlyBooleanProperty observedActiveProperty;
 
         private Tooltip warningTooltip;
 
@@ -761,7 +768,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
             HBox.setHgrow(content, Priority.ALWAYS);
             setSelectable();
 
-            imageContainer.setImage(GameInstanceIconType.COMMAND.getIcon());
+            imageContainer.setImage(InstanceIcons.bundled(GameInstanceIconType.COMMAND));
 
             FXUtils.installFastTooltip(restoreButton, i18n("mods.restore"));
             FXUtils.installFastTooltip(revealButton, i18n("reveal.in_file_manager"));
@@ -790,6 +797,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
         protected void updateListItem(@Nullable ModInfoObject dataItem) {
             if (observedActiveProperty != null) {
                 observedActiveProperty.removeListener(weakActiveListener);
+                observedActiveProperty.dispose();
                 observedActiveProperty = null;
             }
 
@@ -808,7 +816,7 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
             var tags = new ArrayList<Tag>(2);
 
-            LocalModFile modInfo = dataItem.getModInfo();
+            ModEntry modInfo = dataItem.getModInfo();
             @Nullable ModProjectInfo projectInfo = dataItem.getProjectInfo();
 
             ModLoaderType modLoaderType = modInfo.getModLoaderType();
@@ -847,12 +855,12 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
 
             content.getTags().setAll(tags);
 
-            (observedActiveProperty = modInfo.activeProperty()).addListener(weakActiveListener);
+            (observedActiveProperty = new FXStateBinding<>(modInfo.activeState())).addListener(weakActiveListener);
             activeSwitch.setDisableAnimation(true);
-            updateActiveState(modInfo.isActive());
+            updateActiveState(observedActiveProperty.get());
             activeSwitch.setOnAction(event -> {
                 try {
-                    modInfo.setActive(activeSwitch.isSelected());
+                    ContentApplication.setModActive(modInfo, activeSwitch.isSelected());
                 } catch (IOException e) {
                     LOG.warning("Unable to change state of mod file " + modInfo.getFile(), e);
                     Controllers.showToast(i18n("mods.toggle.failed"));
@@ -861,9 +869,9 @@ public final class ModListPage extends ListPaneBase<ModListPage.ModInfoObject> i
                 }
             });
             activeSwitch.setDisableAnimation(!AnimationUtils.isAnimationEnabled());
-            restoreButton.setVisible(!modInfo.getMod().getOldFiles().isEmpty());
+            restoreButton.setVisible(modInfo.hasOldVersions());
             restoreButton.setOnAction(e -> {
-                menu.get().getContent().setAll(modInfo.getMod().getOldFiles().stream()
+                menu.get().getContent().setAll(modInfo.oldVersions().stream()
                         .map(localModFile -> new IconedMenuItem(null, localModFile.getVersion(),
                                 () -> page.rollback(modInfo, localModFile),
                                 popup.get()))

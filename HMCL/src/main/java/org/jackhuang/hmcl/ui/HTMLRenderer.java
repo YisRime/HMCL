@@ -30,7 +30,7 @@ import java.net.URI;
 import java.util.*;
 import java.util.function.Consumer;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /**

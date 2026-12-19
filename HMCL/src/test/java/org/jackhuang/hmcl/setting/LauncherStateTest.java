@@ -4,44 +4,54 @@ package org.jackhuang.hmcl.setting;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
+import org.jackhuang.hmcl.util.gson.JsonSchema;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.junit.jupiter.api.Test;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 import static org.junit.jupiter.api.Assertions.*;
 
 /// Tests for detached launcher state migration.
 @NotNullByDefault
 public final class LauncherStateTest {
-    /// Tests that settings listeners receive the observable field that changed.
+    /// Field notifications identify the changed container after its new value is available.
     @Test
     public void reportsChangedFieldToListeners() {
         LauncherState state = new LauncherState();
-        AtomicBoolean notified = new AtomicBoolean();
-        state.addListener(source -> {
-            assertSame(state.xProperty(), source);
-            notified.set(true);
-        });
-
-        state.setX(0.25);
-
-        assertTrue(notified.get());
+        List<Object> fields = new ArrayList<>();
+        try (Subscription ignored = state.onFieldChange(source -> {
+            assertEquals(state.getX(), state.xState().get());
+            assertFalse(state.shouldSaveImmediately(source));
+            fields.add(source);
+        })) {
+            state.setX(0.25);
+            state.setX(0.5);
+            state.setX(0.5);
+        }
+        state.setX(0.75);
+        assertEquals(2, fields.size());
+        assertSame(fields.get(0), fields.get(1));
     }
 
-    /// Tests that only window geometry fields defer automatic persistence.
+    /// Only committed window geometry changes defer automatic persistence.
     @Test
     public void identifiesDeferredWindowGeometryFields() {
         LauncherState state = new LauncherState();
-
-        assertFalse(state.shouldSaveImmediately(state.xProperty()));
-        assertFalse(state.shouldSaveImmediately(state.yProperty()));
-        assertFalse(state.shouldSaveImmediately(state.widthProperty()));
-        assertFalse(state.shouldSaveImmediately(state.heightProperty()));
-        assertTrue(state.shouldSaveImmediately(state.schemaProperty()));
-        assertTrue(state.shouldSaveImmediately(state.promptedVersionProperty()));
-        assertTrue(state.shouldSaveImmediately(state.getShownTips()));
+        List<Boolean> immediate = new ArrayList<>();
+        try (Subscription ignored = state.onFieldChange(field -> immediate.add(state.shouldSaveImmediately(field)))) {
+            state.setX(0.25);
+            state.setY(0.5);
+            state.setWidth(1280);
+            state.setHeight(720);
+            state.setPromptedVersion("3.6.15");
+            state.setShownTip("javaVersionTip", 21);
+            state.setSchema(new JsonSchema("launcher-state", new JsonSchema.Version(1, 0, 1)));
+        }
+        assertEquals(List.of(false, false, false, false, true, true, true), immediate);
     }
 
     /// Tests extracting runtime state fields from a legacy config object.

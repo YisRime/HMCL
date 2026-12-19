@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXComboBox;
 import com.jfoenix.controls.JFXListView;
@@ -24,14 +28,13 @@ import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.*;
 import org.jackhuang.hmcl.addon.RemoteAddon;
 import org.jackhuang.hmcl.addon.AddonProjectInfo;
-import org.jackhuang.hmcl.addon.AddonProjectInfoRegistry;
-import org.jackhuang.hmcl.addon.RemoteAddonRepository;
-import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
+import org.jackhuang.hmcl.application.AddonApplication;
 import org.jackhuang.hmcl.download.DownloadCandidates;
-import org.jackhuang.hmcl.download.DownloadProvider;
+import org.jackhuang.hmcl.download.DownloadSource;
 import org.jackhuang.hmcl.game.*;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.DownloadApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -40,25 +43,26 @@ import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.util.*;
 import org.jackhuang.hmcl.util.i18n.I18n;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
+import org.jackhuang.hmcl.ui.image.RemoteImageLoader;
+import org.jackhuang.hmcl.ui.binding.AggregatedObservableList;
+import org.jackhuang.hmcl.ui.binding.BindingMapping;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
-import java.util.stream.Collectors;
 
 import static org.jackhuang.hmcl.ui.FXUtils.ignoreEvent;
 import static org.jackhuang.hmcl.ui.FXUtils.stringConverter;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
-import static org.jackhuang.hmcl.util.javafx.ExtendedProperties.selectedItemPropertyFor;
+import static org.jackhuang.hmcl.ui.binding.ExtendedProperties.selectedItemPropertyFor;
 
 public class DownloadListPage extends Control implements DecoratorPage {
     protected final ReadOnlyObjectWrapper<State> state = new ReadOnlyObjectWrapper<>();
     private final BooleanProperty loading = new SimpleBooleanProperty(false);
     private final BooleanProperty failed = new SimpleBooleanProperty(false);
     private final boolean instanceSelection;
-    private final ObjectProperty<HMCLGameInstance.Optional> instanceReference = new SimpleObjectProperty<>();
+    private final ObjectProperty<InstanceReference> instanceReference = new SimpleObjectProperty<>();
     private final IntegerProperty pageOffset = new SimpleIntegerProperty(0);
     private final IntegerProperty pageCount = new SimpleIntegerProperty(-1);
     private final ListProperty<RemoteAddon> items = new SimpleListProperty<>(this, "items", FXCollections.observableArrayList());
@@ -72,25 +76,25 @@ public class DownloadListPage extends Control implements DecoratorPage {
     protected final StringProperty downloadSource = new SimpleStringProperty();
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
     private int searchID = 0;
-    protected final RemoteAddonRepository repository;
+    protected final AddonApplication.AddonSource repository;
     protected final @NotNull RemoteAddon.Type type;
-    private final DownloadProvider downloadProvider;
+    private final DownloadSource downloadProvider;
 
     private Runnable retrySearch;
 
-    public DownloadListPage(@NotNull RemoteAddon.Type type, RemoteAddonRepository repository) {
+    public DownloadListPage(@NotNull RemoteAddon.Type type, AddonApplication.AddonSource repository) {
         this(type, repository, null, false);
     }
 
-    public DownloadListPage(@NotNull RemoteAddon.Type type, RemoteAddonRepository repository, DownloadPage.DownloadCallback callback, boolean instanceSelection) {
+    public DownloadListPage(@NotNull RemoteAddon.Type type, AddonApplication.AddonSource repository, DownloadPage.DownloadCallback callback, boolean instanceSelection) {
         this.type = Objects.requireNonNull(type);
         this.repository = repository;
         this.callback = callback;
         this.instanceSelection = instanceSelection;
-        this.downloadProvider = DownloadProviders.getDownloadProvider();
+        this.downloadProvider = DownloadApplication.getDownloadSource();
     }
 
-    public DownloadProvider getDownloadProvider() {
+    public DownloadSource getDownloadSource() {
         return downloadProvider;
     }
 
@@ -98,7 +102,7 @@ public class DownloadListPage extends Control implements DecoratorPage {
         return actions;
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
+    public void loadInstance(InstanceReference instance) {
         this.instanceReference.set(instance);
 
         setLoading(false);
@@ -106,15 +110,15 @@ public class DownloadListPage extends Control implements DecoratorPage {
 
         if (!searchInitialized) {
             searchInitialized = true;
-            search("", null, 0, "", RemoteAddonRepository.SortType.RELEVANCY);
+            search("", null, 0, "", AddonApplication.SortType.RELEVANCY);
         }
 
         if (instanceSelection) {
-            HMCLGameRepository repository = instance.repository();
+            ManagedGameRepository repository = instance.repository();
             instances.setAll(repository.getDisplayInstances()
-                    .map(DefaultGameInstance::getId)
+                    .map(ManagedGameInstance::getId)
                     .toList());
-            @Nullable HMCLGameInstance repositorySelection = repository.getSelectedInstance();
+            @Nullable ManagedGameInstance repositorySelection = repository.getSelectedInstance();
             selectedInstance.set(repositorySelection != null ? repositorySelection.getId() : null);
         }
     }
@@ -151,15 +155,15 @@ public class DownloadListPage extends Control implements DecoratorPage {
         return callback;
     }
 
-    private void search(String userGameVersion, RemoteAddonRepository.Category category, int pageOffset, String searchFilter, RemoteAddonRepository.SortType sort) {
+    private void search(String userGameVersion, AddonApplication.Category category, int pageOffset, String searchFilter, AddonApplication.SortType sort) {
         retrySearch = null;
         setLoading(true);
         setFailed(false);
 
         int currentSearchID = searchID = searchID + 1;
         Task.supplyAsync(() -> {
-            HMCLGameInstance.Optional instanceReference = this.instanceReference.get();
-            @Nullable HMCLGameInstance instance = instanceReference.instance();
+            InstanceReference instanceReference = this.instanceReference.get();
+            @Nullable ManagedGameInstance instance = instanceReference.instance();
             if (instance == null) {
                 return userGameVersion;
             } else {
@@ -167,15 +171,15 @@ public class DownloadListPage extends Control implements DecoratorPage {
                 return version != GameVersionNumber.unknown() ? version.toString() : "";
             }
         }).thenApplyAsync(
-                gameVersion -> repository.search(downloadProvider, type, gameVersion, category, pageOffset, 50, searchFilter, sort, RemoteAddonRepository.SortOrder.DESC)
-        ).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                gameVersion -> repository.search(downloadProvider, type, gameVersion, category, pageOffset, 50, searchFilter, sort)
+        ).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (searchID != currentSearchID) {
                 return;
             }
 
             setLoading(false);
             if (exception == null) {
-                items.setAll(result.results().collect(Collectors.toList()));
+                items.setAll(result.results());
                 pageCount.set(result.totalPages());
                 failed.set(false);
             } else {
@@ -187,7 +191,7 @@ public class DownloadListPage extends Control implements DecoratorPage {
     }
 
     protected String getLocalizedCategory(String category, Object self) {
-        return repository instanceof ModrinthRemoteAddonRepository
+        return repository.isModrinth()
                 ? i18n("modrinth.category." + category)
                 : i18n("curse.category." + category);
     }
@@ -200,21 +204,19 @@ public class DownloadListPage extends Control implements DecoratorPage {
         return StringUtils.repeats(' ', category.indent * 4) +
                 (category.category() == null
                         ? i18n("curse.category.0")
-                        : getLocalizedCategory(category.category().id(), category.category().self()));
+                        : getLocalizedCategory(category.category().id(), category.category()));
     }
 
     protected String getLocalizedOfficialPage() {
-        if (repository instanceof ModrinthRemoteAddonRepository) {
-            return i18n("addon.modrinth");
-        } else {
-            return i18n("addon.curseforge");
-        }
+        return repository.isModrinth()
+                ? i18n("addon.modrinth")
+                : i18n("addon.curseforge");
     }
 
-    protected HMCLGameInstance.Optional getInstanceOptional() {
+    protected InstanceReference getInstanceOptional() {
         if (instanceSelection) {
             @Nullable GameInstanceID instanceId = selectedInstance.get();
-            return HMCLGameInstance.Optional.of(instanceReference.get().repository(), instanceId);
+            return InstanceReference.of(instanceReference.get().repository(), instanceId);
         } else {
             return instanceReference.get();
         }
@@ -344,14 +346,14 @@ public class DownloadListPage extends Control implements DecoratorPage {
                     categoryComboBox.getSelectionModel().select(0);
 
                     Task.supplyAsync(() -> getSkinnable().repository.getCategories(getSkinnable().type))
-                            .thenAcceptAsync(Schedulers.javafx(), categories -> {
+                            .thenAcceptAsync(FXExecutors.executor(), categories -> {
                                 if (!Objects.equals(getSkinnable().downloadSource.get(), downloadSource)) {
                                     return;
                                 }
 
                                 List<CategoryIndented> result = new ArrayList<>();
                                 result.add(CategoryIndented.ALL);
-                                for (RemoteAddonRepository.Category category : Lang.toIterable(categories)) {
+                                for (AddonApplication.Category category : categories) {
                                     resolveCategory(category, 0, result);
                                 }
                                 categoryComboBox.getItems().setAll(result);
@@ -360,12 +362,12 @@ public class DownloadListPage extends Control implements DecoratorPage {
                 });
 
                 StackPane sortStackPane = new StackPane();
-                JFXComboBox<RemoteAddonRepository.SortType> sortComboBox = new JFXComboBox<>();
+                JFXComboBox<AddonApplication.SortType> sortComboBox = new JFXComboBox<>();
                 sortStackPane.getChildren().setAll(sortComboBox);
                 sortComboBox.prefWidthProperty().bind(sortStackPane.widthProperty());
                 sortComboBox.getStyleClass().add("fit-width");
                 sortComboBox.setConverter(stringConverter(sortType -> i18n("addon.sort." + sortType.name().toLowerCase(Locale.ROOT))));
-                sortComboBox.getItems().setAll(RemoteAddonRepository.SortType.values());
+                sortComboBox.getItems().setAll(AddonApplication.SortType.values());
                 sortComboBox.getSelectionModel().select(0);
                 searchPane.addRow(rowIndex++, new Label(i18n("addon.category")), categoryStackPane, new Label(i18n("search.sort")), sortStackPane);
 
@@ -540,13 +542,13 @@ public class DownloadListPage extends Control implements DecoratorPage {
             this.getChildren().setAll(pane);
         }
 
-        private record CategoryIndented(int indent, RemoteAddonRepository.Category category) {
+        private record CategoryIndented(int indent, AddonApplication.Category category) {
             private static final CategoryIndented ALL = new CategoryIndented(0, null);
         }
 
-        private static void resolveCategory(RemoteAddonRepository.Category category, int indent, List<CategoryIndented> result) {
+        private static void resolveCategory(AddonApplication.Category category, int indent, List<CategoryIndented> result) {
             result.add(new CategoryIndented(indent, category));
-            for (RemoteAddonRepository.Category subcategory : category.subcategories()) {
+            for (AddonApplication.Category subcategory : category.subcategories()) {
                 resolveCategory(subcategory, indent + 1, result);
             }
         }
@@ -617,9 +619,8 @@ public class DownloadListPage extends Control implements DecoratorPage {
                         : PADDING
                 );
 
-                @Nullable AddonProjectInfoRegistry<?> registry = AddonProjectInfoRegistry.getByAddonType(page.type);
-                @Nullable AddonProjectInfo mod = registry != null ? registry.getInfoByCurseForgeId(item.slug()) : null;
-                content.setTitle(mod != null && I18n.isUseChinese() ? mod.displayName() : item.title());
+                @Nullable AddonProjectInfo mod = AddonApplication.getProjectInfo(page.type, item.slug());
+                content.setTitle(AddonApplication.getProjectTitle(item, mod));
                 @Nullable String description = item.description();
                 if (description != null) {
                     description = description.replaceAll("\\R", " ");

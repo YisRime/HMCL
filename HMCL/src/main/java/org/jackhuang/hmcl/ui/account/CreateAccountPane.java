@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.account;
 
+import org.jackhuang.hmcl.application.UpdateApplication;
+
 import com.jfoenix.controls.*;
 import com.jfoenix.validation.base.ValidatorBase;
 import javafx.application.Platform;
@@ -20,28 +22,23 @@ import javafx.scene.control.TextInputControl;
 import javafx.scene.layout.*;
 import org.glavo.uuid.UUIDs;
 import org.jackhuang.hmcl.auth.Account;
-import org.jackhuang.hmcl.auth.AccountFactory;
 import org.jackhuang.hmcl.auth.CharacterSelector;
 import org.jackhuang.hmcl.auth.NoSelectedCharacterException;
-import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorAccountFactory;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
-import org.jackhuang.hmcl.auth.authlibinjector.BoundAuthlibInjectorAccountFactory;
-import org.jackhuang.hmcl.auth.microsoft.MicrosoftAccountFactory;
-import org.jackhuang.hmcl.auth.offline.OfflineAccountFactory;
 import org.jackhuang.hmcl.auth.yggdrasil.GameProfile;
-import org.jackhuang.hmcl.auth.yggdrasil.YggdrasilService;
-import org.jackhuang.hmcl.game.TexturesLoader;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.image.TexturesLoader;
+import org.jackhuang.hmcl.application.AccountApplication;
+import org.jackhuang.hmcl.application.AccountLoginMethod;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.construct.*;
-import org.jackhuang.hmcl.upgrade.IntegrityChecker;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
+import org.jackhuang.hmcl.ui.binding.BindingMapping;
 import org.jetbrains.annotations.Nullable;
 
 import java.util.*;
@@ -52,8 +49,7 @@ import static java.util.Collections.emptyList;
 import static java.util.Collections.unmodifiableList;
 import static javafx.beans.binding.Bindings.bindContent;
 import static javafx.beans.binding.Bindings.createBooleanBinding;
-import static org.jackhuang.hmcl.setting.SettingsManager.getAuthlibInjectorServers;
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.ui.binding.AccountBindings.getServers;
 import static org.jackhuang.hmcl.ui.FXUtils.*;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
@@ -61,7 +57,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
     private static final Pattern USERNAME_CHECKER_PATTERN = Pattern.compile("^[A-Za-z0-9_]+$");
 
     private boolean showMethodSwitcher;
-    private AccountFactory<?> factory;
+    private AccountLoginMethod method;
 
     private final Label lblErrorMessage;
     private final JFXButton btnAccept;
@@ -76,34 +72,29 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
     private TaskExecutor loginTask;
 
     public CreateAccountPane() {
-        this((AccountFactory<?>) null);
+        this((AccountLoginMethod) null);
     }
 
-    public CreateAccountPane(AccountFactory<?> factory) {
-        if (factory == null) {
+    public CreateAccountPane(@Nullable AccountLoginMethod method) {
+        if (method == null) {
             if (AccountListPage.RESTRICTED.get()) {
                 showMethodSwitcher = false;
-                factory = Accounts.FACTORY_MICROSOFT;
+                method = AccountApplication.getMicrosoftLoginMethod();
             } else {
                 showMethodSwitcher = true;
-                String preferred = settings().preferredLoginTypeProperty().get();
-                try {
-                    factory = Accounts.getAccountFactory(preferred);
-                } catch (IllegalArgumentException e) {
-                    factory = Accounts.FACTORY_OFFLINE;
-                }
+                method = AccountApplication.getDefaultLoginMethod();
             }
         } else {
             showMethodSwitcher = false;
         }
-        this.factory = factory;
+        this.method = method;
 
         {
             String title;
             if (showMethodSwitcher) {
                 title = "account.create";
             } else {
-                title = "account.create." + Accounts.getLoginType(factory);
+                title = "account.create." + method.id();
             }
             setHeading(new Label(i18n(title)));
         }
@@ -133,18 +124,19 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
         }
 
         if (showMethodSwitcher) {
-            TabItem<?>[] tabs = new TabItem<?>[Accounts.FACTORIES.size()];
-            var tabToFactory = new IdentityHashMap<TabItem<?>, AccountFactory<?>>();
+            List<AccountLoginMethod> methods = AccountApplication.getLoginMethods();
+            TabItem<?>[] tabs = new TabItem<?>[methods.size()];
+            var tabToMethod = new IdentityHashMap<TabItem<?>, AccountLoginMethod>();
 
             @Nullable TabItem<?> selected = null;
             for (int i = 0; i < tabs.length; i++) {
-                AccountFactory<?> f = Accounts.FACTORIES.get(i);
+                AccountLoginMethod f = methods.get(i);
                 TabItem<Node> tab = new TabItem<>();
                 tabs[i] = tab;
 
-                tab.setText(Accounts.getLocalizedLoginTypeName(f));
-                tabToFactory.put(tab, f);
-                if (factory == f) {
+                tab.setText(f.displayName());
+                tabToMethod.put(tab, f);
+                if (method.id().equals(f.id())) {
                     selected = tab;
                 }
             }
@@ -159,9 +151,12 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
                     newItem -> {
                         if (newItem == null)
                             return;
-                        AccountFactory<?> newMethod = tabToFactory.get(newItem);
-                        settings().preferredLoginTypeProperty().set(Accounts.getLoginType(newMethod));
-                        this.factory = newMethod;
+                        AccountLoginMethod newMethod = tabToMethod.get(newItem);
+                        if (newMethod == null) {
+                            return;
+                        }
+                        AccountApplication.setPreferredLoginType(newMethod.id());
+                        this.method = newMethod;
                         initDetailsPane();
                     });
 
@@ -185,60 +180,63 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
     }
 
     public CreateAccountPane(AuthlibInjectorServer authServer) {
-        this(Accounts.getAccountFactoryByAuthlibInjectorServer(authServer));
+        this(AccountApplication.getLoginMethodForServer(authServer));
     }
 
     private void onAccept() {
         spinner.showSpinner();
         lblErrorMessage.setText("");
 
-        if (!(factory instanceof MicrosoftAccountFactory)) {
+        if (!method.isMicrosoft()) {
             body.setDisable(true);
         }
 
         String username;
         String password;
-        Object additionalData;
+        @Nullable AuthlibInjectorServer server;
+        @Nullable UUID offlineUuid;
         if (detailsPane instanceof AccountDetailsInputPane) {
             AccountDetailsInputPane details = (AccountDetailsInputPane) detailsPane;
             username = details.getUsername();
             password = details.getPassword();
-            additionalData = details.getAdditionalData();
+            server = details.getAuthServer();
+            offlineUuid = details.getOfflineUUID();
         } else {
             username = null;
             password = null;
-            additionalData = null;
+            server = null;
+            offlineUuid = null;
         }
 
         Runnable doCreate = () -> {
             logging.set(true);
 
-            loginTask = Task.supplyAsync(() -> factory.create(new DialogCharacterSelector(), username, password, null, additionalData))
-                    .thenAcceptAsync(Schedulers.javafx(), account -> {
-                        if (Accounts.isAccountFilesReadOnly(account)) {
+            loginTask = Task.supplyAsync(() -> AccountApplication.createAccount(method, new DialogCharacterSelector(), username, password, server, offlineUuid))
+                    .thenAcceptAsync(FXExecutors.executor(), account -> {
+                        if (AccountApplication.isAccountFilesReadOnly(account)) {
                             body.setDisable(false);
                             spinner.hideSpinner();
                             Controllers.confirmBackupAndOverwrite(i18n("account.storage.read_only"), () -> {
-                                Accounts.forceOverwriteAccountFiles(account);
+                                AccountApplication.forceOverwriteAccountFiles(account);
                                 completeLogin(account);
                             });
                             return;
                         }
 
                         completeLogin(account);
-                    }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+                    }).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
                         if (exception == null) return;
                         if (exception instanceof NoSelectedCharacterException) {
                             fireEvent(new DialogCloseEvent());
                         } else {
-                            lblErrorMessage.setText(Accounts.localizeErrorMessage(exception));
+                            lblErrorMessage.setText(AccountApplication.localizeErrorMessage(exception));
                         }
                         body.setDisable(false);
                         spinner.hideSpinner();
                     }).executor(true);
         };
 
-        if (factory instanceof OfflineAccountFactory && username != null && (!USERNAME_CHECKER_PATTERN.matcher(username).matches() || username.length() > 16)) {
+        if (method.isOffline() && username != null && (!USERNAME_CHECKER_PATTERN.matcher(username).matches() || username.length() > 16)) {
             Controllers.confirmWithCountdown(i18n("account.methods.offline.name.invalid"), i18n("message.warning"), 10,
                     MessageDialogPane.MessageType.WARNING,
                     doCreate, () -> {
@@ -252,16 +250,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
 
     /// Adds the logged-in account, selects it, and closes the dialog.
     private void completeLogin(Account account) {
-        int oldIndex = Accounts.getAccounts().indexOf(account);
-        if (oldIndex == -1) {
-            Accounts.getAccounts().add(account);
-        } else {
-            // Add an already-added account by replacing the existing entry with the new credentials.
-            Accounts.getAccounts().remove(oldIndex);
-            Accounts.getAccounts().add(oldIndex, account);
-        }
-
-        Accounts.setSelectedAccount(account);
+        AccountApplication.completeLogin(account, null);
 
         spinner.hideSpinner();
         fireEvent(new DialogCloseEvent());
@@ -282,11 +271,11 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
             setActions(lblErrorMessage, actions);
         }
 
-        if (factory == Accounts.FACTORY_MICROSOFT) {
+        if (method.isMicrosoft()) {
             detailsPane = new MicrosoftAccountLoginPane(true);
             setActions();
         } else {
-            detailsPane = new AccountDetailsInputPane(factory, btnAccept::fire);
+            detailsPane = new AccountDetailsInputPane(method, btnAccept::fire);
             btnAccept.disableProperty().bind(((AccountDetailsInputPane) detailsPane).validProperty().not());
             setActions(lblErrorMessage, actions);
         }
@@ -319,7 +308,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
         }
         // =====
 
-        private final AccountFactory<?> factory;
+        private final AccountLoginMethod method;
         private @Nullable AuthlibInjectorServer server;
         private @Nullable JFXComboBox<AuthlibInjectorServer> cboServers;
         private @Nullable JFXTextField txtUsername;
@@ -327,8 +316,8 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
         private @Nullable JFXTextField txtUUID;
         private final BooleanBinding valid;
 
-        public AccountDetailsInputPane(AccountFactory<?> factory, Runnable onAction) {
-            this.factory = factory;
+        public AccountDetailsInputPane(AccountLoginMethod method, Runnable onAction) {
+            this.method = method;
 
             setVgap(22);
             setHgap(15);
@@ -343,7 +332,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
 
             int rowIndex = 0;
 
-            if (!IntegrityChecker.isOfficial() && !(factory instanceof OfflineAccountFactory)) {
+            if (!UpdateApplication.isOfficial() && !method.isOffline()) {
                 HintPane hintPane = new HintPane(MessageDialogPane.MessageType.WARNING);
                 hintPane.setSegment(i18n("unofficial.hint"));
                 GridPane.setColumnSpan(hintPane, 2);
@@ -352,8 +341,8 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
                 rowIndex++;
             }
 
-            if (factory instanceof BoundAuthlibInjectorAccountFactory) {
-                this.server = ((BoundAuthlibInjectorAccountFactory) factory).getServer();
+            if (method.isBoundAuthlibInjector()) {
+                this.server = method.getBoundServer();
 
                 Label lblServers = new Label(i18n("account.injector.server"));
                 setHalignment(lblServers, HPos.LEFT);
@@ -373,14 +362,14 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
                 add(boxServers, 1, rowIndex);
 
                 rowIndex++;
-            } else if (factory instanceof AuthlibInjectorAccountFactory) {
+            } else if (method.isAuthlibInjector()) {
                 Label lblServers = new Label(i18n("account.injector.server"));
                 setHalignment(lblServers, HPos.LEFT);
                 add(lblServers, 0, rowIndex);
 
                 cboServers = new JFXComboBox<>();
                 cboServers.setConverter(stringConverter(it -> String.format("%s (%s)", it.getName(), it.getDisplayHostUrl())));
-                bindContent(cboServers.getItems(), getAuthlibInjectorServers());
+                bindContent(cboServers.getItems(), getServers());
                 cboServers.getItems().addListener(onInvalidating(
                         () -> Platform.runLater( // the selection will not be updated as expected if we call it immediately
                                 cboServers.getSelectionModel()::selectFirst)));
@@ -424,7 +413,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
                 rowIndex++;
             }
 
-            if (factory.getLoginType().requiresUsername) {
+            if (method.requiresUsername()) {
                 Label lblUsername = new Label(i18n("account.username"));
                 setHalignment(lblUsername, HPos.LEFT);
                 add(lblUsername, 0, rowIndex);
@@ -446,7 +435,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
                 rowIndex++;
             }
 
-            if (factory.getLoginType().requiresPassword) {
+            if (method.requiresPassword()) {
                 Label lblPassword = new Label(i18n("account.password"));
                 setHalignment(lblPassword, HPos.LEFT);
                 add(lblPassword, 0, rowIndex);
@@ -460,12 +449,12 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
                 rowIndex++;
             }
 
-            if (factory instanceof OfflineAccountFactory) {
+            if (method.isOffline()) {
                 txtUsername.setPromptText(i18n("account.methods.offline.name.special_characters"));
                 FXUtils.installFastTooltip(txtUsername, i18n("account.methods.offline.name.special_characters"));
 
                 JFXHyperlink purchaseLink = new JFXHyperlink(i18n("account.methods.microsoft.purchase"));
-                purchaseLink.setExternalLink(YggdrasilService.PURCHASE_URL);
+                purchaseLink.setExternalLink(AccountApplication.PURCHASE_URL);
                 HBox linkPane = new HBox(purchaseLink);
                 GridPane.setColumnSpan(linkPane, 2);
                 add(linkPane, 0, rowIndex);
@@ -490,7 +479,7 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
 
                 txtUUID = new JFXTextField();
                 txtUUID.setValidators(new UUIDValidator());
-                txtUUID.promptTextProperty().bind(BindingMapping.of(txtUsername.textProperty()).map(name -> OfflineAccountFactory.getUUIDFromUserName(name).toString()));
+                txtUUID.promptTextProperty().bind(BindingMapping.of(txtUsername.textProperty()).map(name -> AccountApplication.getOfflineUUID(name).toString()));
                 txtUUID.setOnAction(e -> onAction.run());
                 advancedMenu.add(txtUUID, 1, 0);
 
@@ -530,24 +519,14 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
         }
 
         private boolean requiresEmailAsUsername() {
-            if ((factory instanceof AuthlibInjectorAccountFactory) && this.server != null) {
-                return !server.isNonEmailLogin();
-            }
-            if (factory instanceof BoundAuthlibInjectorAccountFactory bound) {
-                return !bound.getServer().isNonEmailLogin();
-            }
-            return false;
+            return method.requiresEmailAsUsername(this.server);
         }
 
-        public Object getAdditionalData() {
-            if (factory instanceof AuthlibInjectorAccountFactory) {
-                return getAuthServer();
-            } else if (factory instanceof OfflineAccountFactory) {
-                UUID uuid = txtUUID == null ? null : StringUtils.isBlank(txtUUID.getText()) ? null : UUIDs.parse(txtUUID.getText());
-                return new OfflineAccountFactory.AdditionalData(uuid, null);
-            } else {
+        public @Nullable UUID getOfflineUUID() {
+            if (!method.isOffline() || txtUUID == null || StringUtils.isBlank(txtUUID.getText())) {
                 return null;
             }
+            return UUIDs.parse(txtUUID.getText());
         }
 
         public @Nullable AuthlibInjectorServer getAuthServer() {
@@ -601,11 +580,12 @@ public class CreateAccountPane extends JFXDialogLayout implements DialogAware {
         }
 
         @Override
-        public GameProfile select(YggdrasilService service, List<GameProfile> profiles) throws NoSelectedCharacterException {
+        public GameProfile select(List<CharacterSelector.Choice> choices) throws NoSelectedCharacterException {
             Platform.runLater(() -> {
-                for (GameProfile profile : profiles) {
+                for (CharacterSelector.Choice choice : choices) {
+                    GameProfile profile = choice.profile();
                     Canvas portraitCanvas = new Canvas(32, 32);
-                    TexturesLoader.bindAvatar(portraitCanvas, service, profile.getId());
+                    TexturesLoader.bindAvatar(portraitCanvas, choice.texturesState(), profile.getId());
 
                     IconedItem accountItem = new IconedItem(portraitCanvas, profile.getName());
                     accountItem.setOnAction(event -> {

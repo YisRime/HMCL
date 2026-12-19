@@ -4,21 +4,18 @@ package org.jackhuang.hmcl.setting;
 
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.Observable;
-import javafx.beans.property.DoubleProperty;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleDoubleProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.beans.property.SimpleStringProperty;
-import javafx.beans.property.StringProperty;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableMap;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonSerializable;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
+import java.util.Collections;
+import java.util.LinkedHashMap;
+import java.util.Map;
 import java.util.Objects;
 
 /// Stores per-workspace launcher runtime state independently from the main settings file.
@@ -29,7 +26,7 @@ import java.util.Objects;
 @JsonAdapter(LauncherState.Adapter.class)
 @NotNullByDefault
 @JsonSerializable
-public final class LauncherState extends ObservableSetting implements JsonSchemaSetting {
+public final class LauncherState extends JsonSetting implements JsonSchemaSetting {
     /// The JSON schema supported by this launcher state store.
     public static final JsonSchema CURRENT_SCHEMA =
             new JsonSchema("launcher-state", new JsonSchema.Version(1, 0, 0));
@@ -37,25 +34,25 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
     /// Creates an empty launcher state store.
     public LauncherState() {
         tracker.markDirty(schema);
-        register();
+        registerStates();
     }
 
     /// Returns whether the changed field should trigger automatic persistence immediately.
     @Override
-    public boolean shouldSaveImmediately(Observable observable) {
-        return observable != x
-                && observable != y
-                && observable != width
-                && observable != height;
+    public boolean shouldSaveImmediately(Object field) {
+        return field != x
+                && field != y
+                && field != width
+                && field != height;
     }
 
     /// The schema used by this launcher state file.
     @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-    private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+    private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-    /// Returns the schema property.
-    public ObjectProperty<JsonSchema> schemaProperty() {
-        return schema;
+    /// Returns read-only state for the persisted schema.
+    public State<JsonSchema> schemaState() {
+        return schema.view();
     }
 
     /// Returns the schema used by this launcher state file.
@@ -100,11 +97,11 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
 
     /// The normalized launcher window content X position.
     @SerializedName("x")
-    private final DoubleProperty x = new SimpleDoubleProperty();
+    private final MutableState<Double> x = new MutableState<>(0.0);
 
-    /// Returns the normalized launcher window content X position property.
-    public DoubleProperty xProperty() {
-        return x;
+    /// Returns read-only normalized window X position state.
+    public State<Double> xState() {
+        return x.view();
     }
 
     /// Returns the normalized launcher window content X position.
@@ -119,11 +116,11 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
 
     /// The normalized launcher window content Y position.
     @SerializedName("y")
-    private final DoubleProperty y = new SimpleDoubleProperty();
+    private final MutableState<Double> y = new MutableState<>(0.0);
 
-    /// Returns the normalized launcher window content Y position property.
-    public DoubleProperty yProperty() {
-        return y;
+    /// Returns read-only normalized window Y position state.
+    public State<Double> yState() {
+        return y.view();
     }
 
     /// Returns the normalized launcher window content Y position.
@@ -138,11 +135,11 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
 
     /// The launcher window content width.
     @SerializedName("width")
-    private final DoubleProperty width = new SimpleDoubleProperty();
+    private final MutableState<Double> width = new MutableState<>(0.0);
 
-    /// Returns the launcher window content width property.
-    public DoubleProperty widthProperty() {
-        return width;
+    /// Returns read-only window content width state.
+    public State<Double> widthState() {
+        return width.view();
     }
 
     /// Returns the launcher window content width.
@@ -157,11 +154,11 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
 
     /// The launcher window content height.
     @SerializedName("height")
-    private final DoubleProperty height = new SimpleDoubleProperty();
+    private final MutableState<Double> height = new MutableState<>(0.0);
 
-    /// Returns the launcher window content height property.
-    public DoubleProperty heightProperty() {
-        return height;
+    /// Returns read-only window content height state.
+    public State<Double> heightState() {
+        return height.view();
     }
 
     /// Returns the launcher window content height.
@@ -176,16 +173,16 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
 
     /// The latest update version that has already prompted the user.
     @SerializedName("promptedVersion")
-    private final StringProperty promptedVersion = new SimpleStringProperty();
+    private final MutableState<@Nullable String> promptedVersion = new MutableState<>(null);
 
     /// Returns the latest prompted update version.
     public @Nullable String getPromptedVersion() {
         return promptedVersion.get();
     }
 
-    /// Returns the latest prompted update version property.
-    public StringProperty promptedVersionProperty() {
-        return promptedVersion;
+    /// Returns read-only state for the latest prompted update version.
+    public State<@Nullable String> promptedVersionState() {
+        return promptedVersion.view();
     }
 
     /// Sets the latest prompted update version.
@@ -195,15 +192,30 @@ public final class LauncherState extends ObservableSetting implements JsonSchema
 
     /// Tip markers that prevent repeated prompts.
     @SerializedName("shownTips")
-    private final ObservableMap<String, Object> shownTips = FXCollections.observableHashMap();
+    private final MutableState<@Unmodifiable Map<String, @Nullable Object>> shownTips = new MutableState<>(Map.of());
 
-    /// Returns tip markers that prevent repeated prompts.
-    public ObservableMap<String, Object> getShownTips() {
-        return shownTips;
+    /// Returns an immutable snapshot of markers that prevent repeated prompts.
+    public @Unmodifiable Map<String, @Nullable Object> getShownTips() {
+        return shownTips.get();
+    }
+
+    /// Returns read-only state for immutable tip-marker snapshots.
+    public State<@Unmodifiable Map<String, @Nullable Object>> shownTipsState() {
+        return shownTips.view();
+    }
+
+    /// Stores a marker without exposing a mutable map; null markers retain their existing JSON meaning.
+    public void setShownTip(String key, @Nullable Object value) {
+        Objects.requireNonNull(key);
+        shownTips.update(current -> {
+            Map<String, @Nullable Object> updated = new LinkedHashMap<>(current);
+            updated.put(key, value);
+            return Collections.unmodifiableMap(updated);
+        });
     }
 
     /// JSON adapter for [LauncherState].
-    public static final class Adapter extends ObservableSetting.Adapter<LauncherState> {
+    public static final class Adapter extends JsonSetting.Adapter<LauncherState> {
         /// Creates an empty launcher state store for deserialization.
         @Override
         protected LauncherState createInstance() {

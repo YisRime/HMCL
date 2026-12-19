@@ -50,12 +50,12 @@ public final class UserSettingsTest {
 
             assertEquals(UserSettings.CURRENT_SCHEMA, settings.getSchema());
             assertEquals(UserState.CURRENT_SCHEMA, state.getSchema());
-            assertEquals(1, state.agreementVersionProperty().get());
-            assertEquals(2, state.terracottaAgreementVersionProperty().get());
-            assertEquals(3, state.platformPromptVersionProperty().get());
-            assertEquals(7, settings.logRetentionProperty().get());
-            assertTrue(settings.enableOfflineAccountProperty().get());
-            assertEquals("gray", settings.fontAntiAliasingProperty().get());
+            assertEquals(1, state.getAgreementVersion());
+            assertEquals(2, state.getTerracottaAgreementVersion());
+            assertEquals(3, state.getPlatformPromptVersion());
+            assertEquals(7, settings.getLogRetention());
+            assertTrue(settings.isEnableOfflineAccount());
+            assertEquals("gray", settings.getFontAntiAliasing());
             assertTrue(settings.getUserJava().contains("java-a"));
             assertTrue(settings.getDisabledJava().contains("java-b"));
 
@@ -88,12 +88,12 @@ public final class UserSettingsTest {
     @Test
     public void defaultLogRetentionIsZeroAndNotSerializedWhenUnchanged() {
         UserSettings settings = new UserSettings();
-        assertEquals(0, settings.logRetentionProperty().get());
+        assertEquals(0, settings.getLogRetention());
 
         JsonObject serialized = JsonParser.parseString(settings.toJson()).getAsJsonObject();
         assertFalse(serialized.has("logRetention"));
 
-        settings.logRetentionProperty().set(0);
+        settings.setLogRetention(0);
         serialized = JsonParser.parseString(settings.toJson()).getAsJsonObject();
         assertFalse(serialized.has("logRetention"));
     }

@@ -11,11 +11,12 @@ import javafx.geometry.Pos;
 import javafx.scene.control.Label;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
+import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.AuthInfo;
-import org.jackhuang.hmcl.auth.ClassicAccount;
 import org.jackhuang.hmcl.auth.NoSelectedCharacterException;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.AccountApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.RequiredValidator;
@@ -27,7 +28,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public class ClassicAccountLoginDialog extends StackPane {
-    private final ClassicAccount oldAccount;
+    private final Account oldAccount;
     private final Consumer<AuthInfo> success;
     private final Runnable failed;
 
@@ -35,7 +36,7 @@ public class ClassicAccountLoginDialog extends StackPane {
     private final Label lblCreationWarning = new Label();
     private final JFXProgressBar progressBar;
 
-    public ClassicAccountLoginDialog(ClassicAccount oldAccount, Consumer<AuthInfo> success, Runnable failed) {
+    public ClassicAccountLoginDialog(Account oldAccount, Consumer<AuthInfo> success, Runnable failed) {
         this.oldAccount = oldAccount;
         this.success = success;
         this.failed = failed;
@@ -54,7 +55,8 @@ public class ClassicAccountLoginDialog extends StackPane {
             VBox body = new VBox(15);
             body.setPadding(new Insets(15, 0, 0, 0));
 
-            Label usernameLabel = new Label(oldAccount.getLoginName());
+            String loginName = AccountApplication.getLoginName(oldAccount);
+            Label usernameLabel = new Label(loginName != null ? loginName : oldAccount.getProfileName());
 
             txtPassword = new JFXPasswordField();
             txtPassword.setOnAction(e -> onAccept());
@@ -87,18 +89,18 @@ public class ClassicAccountLoginDialog extends StackPane {
         String password = txtPassword.getText();
         progressBar.setVisible(true);
         lblCreationWarning.setText("");
-        Task.supplyAsync(() -> oldAccount.logInWithPassword(password))
-                .thenAcceptAsync(Schedulers.javafx(), authInfo -> {
+        Task.supplyAsync(() -> AccountApplication.logInWithPassword(oldAccount, password))
+                .thenAcceptAsync(FXExecutors.executor(), authInfo -> {
                     success.accept(authInfo);
                     fireEvent(new DialogCloseEvent());
                     progressBar.setVisible(false);
-                }).whenCompleteAsync(Schedulers.javafx(), (ignored, e) -> {
+                }).whenCompleteAsync(FXExecutors.executor(), (ignored, e) -> {
                     if (e == null) return;
                     LOG.info("Failed to login with password: " + oldAccount, e);
                     if (e instanceof NoSelectedCharacterException) {
                         fireEvent(new DialogCloseEvent());
                     } else {
-                        lblCreationWarning.setText(Accounts.localizeErrorMessage(e));
+                        lblCreationWarning.setText(AccountApplication.localizeErrorMessage(e));
                     }
                     progressBar.setVisible(false);
                 }).start();

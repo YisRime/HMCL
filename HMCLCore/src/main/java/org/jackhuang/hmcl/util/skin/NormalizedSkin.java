@@ -2,138 +2,119 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.util.skin;
 
-import javafx.scene.image.Image;
-import javafx.scene.image.PixelReader;
-import javafx.scene.image.PixelWriter;
-import javafx.scene.image.WritableImage;
+import org.jackhuang.hmcl.image.RasterImage;
+import org.jetbrains.annotations.NotNullByDefault;
 
-/**
- * Describes a Minecraft 1.8+ skin (64x64).
- * Old format skins are converted to the new format.
- *
- * @author yushijinhun
- */
+/// Validates Minecraft skin dimensions and converts legacy skins using immutable ARGB pixels.
+///
+/// @author yushijinhun
+@NotNullByDefault
 public final class NormalizedSkin {
-
-    private static void copyImage(Image src, WritableImage dst, int sx, int sy, int dx, int dy, int w, int h, boolean flipHorizontal) {
-        PixelReader reader = src.getPixelReader();
-        PixelWriter writer = dst.getPixelWriter();
-
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int pixel = reader.getArgb(sx + x, sy + y);
-                writer.setArgb(dx + (flipHorizontal ? w - x - 1 : x), dy + y, pixel);
-            }
-        }
-    }
-
-    private final Image texture;
-    private final WritableImage normalizedTexture;
+    /// Original decoded pixels, retained without a toolkit image object.
+    private final RasterImage texture;
+    /// Modern square skin pixels, including mirrored limbs for legacy input.
+    private final RasterImage normalizedTexture;
+    /// Integer scale relative to a 64-pixel-wide skin.
     private final int scale;
+    /// Whether the input used the legacy half-height layout.
     private final boolean oldFormat;
 
-    public NormalizedSkin(Image texture) throws InvalidSkinException {
+    /// Validates dimensions, copies pixels and converts legacy limbs without changing the input.
+    public NormalizedSkin(RasterImage texture) throws InvalidSkinException {
         this.texture = texture;
+        int width = texture.width();
+        int height = texture.height();
+        if (width % 64 != 0 || width != height && width != height * 2)
+            throw new InvalidSkinException("Invalid size " + width + "x" + height);
+        oldFormat = width != height;
+        scale = width / 64;
+        int[] pixels = new int[Math.multiplyExact(width, width)];
+        int[] original = texture.copyPixels();
+        System.arraycopy(original, 0, pixels, 0, original.length);
+        if (oldFormat)
+            convertOldSkin(pixels, width);
+        normalizedTexture = new RasterImage(width, width, pixels);
+    }
 
-        // check format
-        int w = (int) texture.getWidth();
-        int h = (int) texture.getHeight();
-        if (w % 64 != 0) {
-            throw new InvalidSkinException("Invalid size " + w + "x" + h);
-        }
-        if (w == h) {
-            oldFormat = false;
-        } else if (w == h * 2) {
-            oldFormat = true;
-        } else {
-            throw new InvalidSkinException("Invalid size " + w + "x" + h);
-        }
-
-        // compute scale
-        scale = w / 64;
-
-        normalizedTexture = new WritableImage(w, w);
-        copyImage(texture, normalizedTexture, 0, 0, 0, 0, w, h, false);
-        if (oldFormat) {
-            convertOldSkin();
+    /// Copies a legacy texture rectangle into its mirrored modern position using scale-relative coordinates.
+    private void copyImageRelative(int[] pixels, int width, int sx, int sy, int dx, int dy, int w, int h) {
+        sx *= scale;
+        sy *= scale;
+        dx *= scale;
+        dy *= scale;
+        w *= scale;
+        h *= scale;
+        for (int y = 0; y < h; y++) {
+            for (int x = 0; x < w; x++)
+                pixels[(dy + y) * width + dx + w - x - 1] = pixels[(sy + y) * width + sx + x];
         }
     }
 
-    private void convertOldSkin() {
-        copyImageRelative(4, 16, 20, 48, 4, 4, true); // Top Leg
-        copyImageRelative(8, 16, 24, 48, 4, 4, true); // Bottom Leg
-        copyImageRelative(0, 20, 24, 52, 4, 12, true); // Outer Leg
-        copyImageRelative(4, 20, 20, 52, 4, 12, true); // Front Leg
-        copyImageRelative(8, 20, 16, 52, 4, 12, true); // Inner Leg
-        copyImageRelative(12, 20, 28, 52, 4, 12, true); // Back Leg
-        copyImageRelative(44, 16, 36, 48, 4, 4, true); // Top Arm
-        copyImageRelative(48, 16, 40, 48, 4, 4, true); // Bottom Arm
-        copyImageRelative(40, 20, 40, 52, 4, 12, true); // Outer Arm
-        copyImageRelative(44, 20, 36, 52, 4, 12, true); // Front Arm
-        copyImageRelative(48, 20, 32, 52, 4, 12, true); // Inner Arm
-        copyImageRelative(52, 20, 44, 52, 4, 12, true); // Back Arm
+    /// Reconstructs the left leg and arm from the legacy right-side texture regions.
+    private void convertOldSkin(int[] pixels, int width) {
+        copyImageRelative(pixels, width, 4, 16, 20, 48, 4, 4); // Top leg
+        copyImageRelative(pixels, width, 8, 16, 24, 48, 4, 4); // Bottom leg
+        copyImageRelative(pixels, width, 0, 20, 24, 52, 4, 12); // Outer leg
+        copyImageRelative(pixels, width, 4, 20, 20, 52, 4, 12); // Front leg
+        copyImageRelative(pixels, width, 8, 20, 16, 52, 4, 12); // Inner leg
+        copyImageRelative(pixels, width, 12, 20, 28, 52, 4, 12); // Back leg
+        copyImageRelative(pixels, width, 44, 16, 36, 48, 4, 4); // Top arm
+        copyImageRelative(pixels, width, 48, 16, 40, 48, 4, 4); // Bottom arm
+        copyImageRelative(pixels, width, 40, 20, 40, 52, 4, 12); // Outer arm
+        copyImageRelative(pixels, width, 44, 20, 36, 52, 4, 12); // Front arm
+        copyImageRelative(pixels, width, 48, 20, 32, 52, 4, 12); // Inner arm
+        copyImageRelative(pixels, width, 52, 20, 44, 52, 4, 12); // Back arm
     }
 
-    private void copyImageRelative(int sx, int sy, int dx, int dy, int w, int h, boolean flipHorizontal) {
-        copyImage(normalizedTexture, normalizedTexture, sx * scale, sy * scale, dx * scale, dy * scale, w * scale, h * scale, flipHorizontal);
-    }
-
-    public Image getOriginalTexture() {
+    /// Returns the immutable original pixel data.
+    public RasterImage getOriginalTexture() {
         return texture;
     }
 
-    public Image getNormalizedTexture() {
+    /// Returns the immutable modern square layout.
+    public RasterImage getNormalizedTexture() {
         return normalizedTexture;
     }
 
+    /// Returns the integer scale relative to a standard-width skin.
     public int getScale() {
         return scale;
     }
 
+    /// Returns whether legacy limb conversion was required.
     public boolean isOldFormat() {
         return oldFormat;
     }
 
+    /// Detects the slim model using the existing transparent-or-all-black arm-region rules.
     public boolean isSlim() {
-        return (hasTransparencyRelative(50, 16, 2, 4) ||
-                hasTransparencyRelative(54, 20, 2, 12) ||
-                hasTransparencyRelative(42, 48, 2, 4) ||
-                hasTransparencyRelative(46, 52, 2, 12)) ||
-                (isAreaBlackRelative(50, 16, 2, 4) &&
-                        isAreaBlackRelative(54, 20, 2, 12) &&
-                        isAreaBlackRelative(42, 48, 2, 4) &&
-                        isAreaBlackRelative(46, 52, 2, 12));
+        return hasTransparencyRelative(50, 16, 2, 4)
+                || hasTransparencyRelative(54, 20, 2, 12)
+                || hasTransparencyRelative(42, 48, 2, 4)
+                || hasTransparencyRelative(46, 52, 2, 12)
+                || isAreaBlackRelative(50, 16, 2, 4)
+                && isAreaBlackRelative(54, 20, 2, 12)
+                && isAreaBlackRelative(42, 48, 2, 4)
+                && isAreaBlackRelative(46, 52, 2, 12);
     }
 
-    private boolean hasTransparencyRelative(int x0, int y0, int w, int h) {
-        PixelReader reader = normalizedTexture.getPixelReader();
-        x0 *= scale;
-        y0 *= scale;
-        w *= scale;
-        h *= scale;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int pixel = reader.getArgb(x0 + x, y0 + y);
-                if (pixel >>> 24 != 0xff) {
+    /// Tests whether a scale-relative region contains any nonopaque pixel.
+    private boolean hasTransparencyRelative(int x0, int y0, int width, int height) {
+        for (int y = y0 * scale; y < (y0 + height) * scale; y++) {
+            for (int x = x0 * scale; x < (x0 + width) * scale; x++) {
+                if (normalizedTexture.argb(x, y) >>> 24 != 0xff)
                     return true;
-                }
             }
         }
         return false;
     }
 
-    private boolean isAreaBlackRelative(int x0, int y0, int w, int h) {
-        PixelReader reader = normalizedTexture.getPixelReader();
-        x0 *= scale;
-        y0 *= scale;
-        w *= scale;
-        h *= scale;
-        for (int y = 0; y < h; y++) {
-            for (int x = 0; x < w; x++) {
-                int pixel = reader.getArgb(x0 + x, y0 + y);
-                if (pixel != 0xff000000) {
+    /// Tests whether every pixel in a scale-relative region is opaque black.
+    private boolean isAreaBlackRelative(int x0, int y0, int width, int height) {
+        for (int y = y0 * scale; y < (y0 + height) * scale; y++) {
+            for (int x = x0 * scale; x < (x0 + width) * scale; x++) {
+                if (normalizedTexture.argb(x, y) != 0xff000000)
                     return false;
-                }
             }
         }
         return true;

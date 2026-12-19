@@ -4,21 +4,11 @@ package org.jackhuang.hmcl.upgrade;
 
 import com.google.gson.Gson;
 import com.google.gson.JsonParseException;
-import javafx.application.Platform;
-import org.jackhuang.hmcl.EntryPoint;
-import org.jackhuang.hmcl.Main;
 import org.jackhuang.hmcl.Metadata;
+import org.jackhuang.hmcl.application.UpdateApplication;
 import org.jackhuang.hmcl.java.JavaRuntime;
-import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.ui.Controllers;
-import org.jackhuang.hmcl.ui.UpgradeDialog;
-import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
-import org.jackhuang.hmcl.util.FileSaver;
-import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.SwingUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
 import org.jackhuang.hmcl.util.io.JarUtils;
 import org.jackhuang.hmcl.util.platform.OSVersion;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
@@ -31,119 +21,75 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.Paths;
 import java.util.*;
-import java.util.concurrent.CancellationException;
-import java.util.concurrent.CountDownLatch;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
-import static org.jackhuang.hmcl.ui.FXUtils.checkFxUserThread;
-import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
+/// Performs framework-independent update download, verification, and process handoff operations.
 public final class UpdateHandler {
-    private UpdateHandler() {
+    /// Pending-settings persistence barrier required before replacing the running launcher.
+    private final UpdateApplication.SaveBarrier saveBarrier;
+
+    /// Creates an update handler with no presentation dependencies.
+    public UpdateHandler(UpdateApplication.SaveBarrier saveBarrier) {
+        this.saveBarrier = Objects.requireNonNull(saveBarrier);
     }
 
-    /**
-     * @return whether to exit
-     */
-    public static boolean processArguments(String[] args) {
+    /// Evaluates update-related startup arguments without presenting UI.
+    ///
+    /// @param args launcher command-line arguments
+    /// @param nestedApplication whether another application invoked the launcher entry point
+    public UpdateApplication.StartupResult processArguments(String[] args, boolean nestedApplication) {
         breakForceUpdateFeature();
 
-        if (isNestedApplication()) {
-            // updated from old versions
+        if (nestedApplication) {
             try {
                 performMigration();
+                return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.EXIT, null);
             } catch (IOException e) {
                 LOG.warning("Failed to perform migration", e);
-                SwingUtils.showErrorDialog(i18n("fatal.apply_update_failure", Metadata.MANUAL_UPDATE_URL) + "\n" + StringUtils.getStackTrace(e));
+                return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.MIGRATION_FAILED, e);
             }
-            return true;
         }
 
         if (args.length == 2 && args[0].equals("--apply-to")) {
             if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS && !SystemInfo.SYSTEM_VERSION.isAtLeast(OSVersion.WINDOWS_7)) {
-                SwingUtils.showErrorDialog(i18n("fatal.apply_update_need_win7", Metadata.PUBLISH_URL));
-                return true;
+                return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.UNSUPPORTED_PLATFORM, null);
             }
 
             try {
                 applyUpdate(Paths.get(args[1]));
+                return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.EXIT, null);
             } catch (IOException e) {
                 LOG.warning("Failed to apply update", e);
-                SwingUtils.showErrorDialog(i18n("fatal.apply_update_failure", Metadata.MANUAL_UPDATE_URL) + "\n" + StringUtils.getStackTrace(e));
+                return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.APPLY_FAILED, e);
             }
-            return true;
         }
 
         if (isFirstLaunchAfterUpgrade()) {
-            SwingUtils.showInfoDialog(i18n("fatal.migration_requires_manual_reboot"));
-            return true;
+            return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.MANUAL_REBOOT_REQUIRED, null);
         }
 
-        return false;
+        return new UpdateApplication.StartupResult(UpdateApplication.StartupAction.CONTINUE, null);
     }
 
-    /// Prompts for an update, then downloads and hands it off while holding one business-task slot.
-    /// Must be invoked on the JavaFX thread; a successful handoff exits this launcher process.
-    public static void updateFrom(RemoteVersion version) {
-        checkFxUserThread();
+    /// Creates the download and handoff task for an update file that was allocated by the UI.
+    /// Settings and saved files are flushed before the new process starts.
+    public Task<@Nullable Void> createUpdateTask(RemoteVersion version, Path downloaded) {
+        return new HMCLDownloadTask(version, downloaded)
+                .thenRunAsync(Schedulers.io(), () -> {
+                    if (!IntegrityChecker.isSelfVerified() && !IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
+                        throw new IOException("Current JAR is not verified");
+                    }
 
-        if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS && !SystemInfo.SYSTEM_VERSION.isAtLeast(OSVersion.WINDOWS_7)) {
-            Controllers.dialog(i18n("fatal.apply_update_need_win7", Metadata.PUBLISH_URL), i18n("message.error"), MessageType.ERROR);
-            return;
-        }
-
-        Controllers.dialog(new UpgradeDialog(version, () -> {
-            Path downloaded;
-            try {
-                downloaded = Files.createTempFile("hmcl-update-", ".jar");
-            } catch (IOException e) {
-                LOG.warning("Failed to create temp file", e);
-                return;
-            }
-
-            Task<?> task = new HMCLDownloadTask(version, downloaded)
-                    .thenRunAsync(Schedulers.io(), () -> {
-                        if (!IntegrityChecker.isSelfVerified() && !IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
-                            throw new IOException("Current JAR is not verified");
-                        }
-
-                        var latch = new CountDownLatch(1);
-                        Platform.runLater(() -> {
-                            try {
-                                SettingsManager.savePendingChanges();
-                            } finally {
-                                latch.countDown();
-                            }
-                        });
-
-                        try {
-                            latch.await();
-                        } catch (InterruptedException ignored) {
-                            // Ignore
-                        }
-
-                        try {
-                            FileSaver.waitForAllSaves();
-                        } catch (InterruptedException ignored) {
-                            // Ignore
-                        }
-
-                        requestUpdate(downloaded, getCurrentLocation());
-                        EntryPoint.exit(0);
-                    })
-                    .whenCompleteAsync(Schedulers.javafx(), (@Nullable Void ignored, @Nullable Throwable exception) -> {
-                        if (exception != null && !(exception instanceof CancellationException)) {
-                            LOG.warning("Failed to update to " + version, exception);
-                            Controllers.dialog(StringUtils.getStackTrace(exception), i18n("update.failed"), MessageType.ERROR);
-                        }
-                    });
-            Controllers.taskDialog(task, i18n("message.downloading"), TaskCancellationAction.NORMAL);
-        }));
+                    saveBarrier.flushBeforeUpdate();
+                    requestUpdate(downloaded, getCurrentLocation());
+                });
     }
 
+    /// Identifies the update file, verifies the current launcher, and starts the handoff process.
     private static void applyUpdate(Path target) throws IOException {
         LOG.info("Applying update to " + target);
 
@@ -167,6 +113,7 @@ public final class UpdateHandler {
         startJava(target);
     }
 
+    /// Verifies the downloaded update and launches the helper process that replaces the current JAR.
     private static void requestUpdate(Path updateTo, Path self) throws IOException {
         if (!IntegrityChecker.DISABLE_SELF_INTEGRITY_CHECK) {
             IntegrityChecker.verifyJar(updateTo);
@@ -174,6 +121,7 @@ public final class UpdateHandler {
         startJava(updateTo, "--apply-to", self.toString());
     }
 
+    /// Starts a new Java process with the selected JAR and arguments while masking sensitive log values.
     public static void startJava(Path jar, String... appArgs) throws IOException {
         List<String> commandline = new ArrayList<>();
         commandline.add(JavaRuntime.getDefault().getBinary().toString());
@@ -203,6 +151,7 @@ public final class UpdateHandler {
                 .start();
     }
 
+    /// Masks proxy and API-key system-property values before a process command is logged.
     private static String maskCommandline(List<String> commandline) {
         return commandline.stream().map(str -> {
             if (str.startsWith("-D")) {
@@ -225,6 +174,7 @@ public final class UpdateHandler {
         }).collect(Collectors.joining(" "));
     }
 
+    /// Returns a versioned sibling filename when the target uses an HMCL versioned name.
     private static Optional<Path> tryRename(Path path, String newVersion) {
         String filename = path.getFileName().toString();
         Matcher matcher = Pattern.compile("^(?<prefix>[hH][mM][cC][lL][.-])(?<version>\\d+(?:\\.\\d+)*)(?<suffix>\\.[^.]+)$").matcher(filename);
@@ -237,6 +187,7 @@ public final class UpdateHandler {
         return Optional.empty();
     }
 
+    /// Resolves the current launcher JAR or reports that it cannot be located.
     private static Path getCurrentLocation() throws IOException {
         Path path = JarUtils.thisJarPath();
         if (path == null) {
@@ -246,6 +197,7 @@ public final class UpdateHandler {
     }
 
     // ==== support for old versions ===
+    /// Applies the current launcher JAR to the parent application's location during legacy migration.
     private static void performMigration() throws IOException {
         LOG.info("Migrating from old versions");
 
@@ -255,21 +207,7 @@ public final class UpdateHandler {
         requestUpdate(getCurrentLocation(), location);
     }
 
-    /**
-     * This method must be called from the main thread.
-     */
-    private static boolean isNestedApplication() {
-        StackTraceElement[] stacktrace = Thread.currentThread().getStackTrace();
-        for (int i = 0; i < stacktrace.length; i++) {
-            StackTraceElement element = stacktrace[i];
-            if (Main.class.getName().equals(element.getClassName()) && "main".equals(element.getMethodName())) {
-                // we've reached the main method
-                return i + 1 != stacktrace.length;
-            }
-        }
-        return false;
-    }
-
+    /// Finds the parent application's launch path when running from an embedded launcher.
     private static Optional<Path> getParentApplicationLocation() {
         String command = System.getProperty("sun.java.command");
         if (command != null) {
@@ -281,6 +219,7 @@ public final class UpdateHandler {
         return Optional.empty();
     }
 
+    /// Checks whether the launcher was renamed to its versioned upgrade filename.
     private static boolean isFirstLaunchAfterUpgrade() {
         Path currentPath = JarUtils.thisJarPath();
         if (currentPath != null) {
@@ -292,6 +231,7 @@ public final class UpdateHandler {
         return false;
     }
 
+    /// Removes the obsolete force-update marker created by HMCL 3.x installations.
     private static void breakForceUpdateFeature() {
         Path hmclVersionJson = Metadata.HMCL_USER_HOME.resolve("hmclver.json");
         if (Files.isRegularFile(hmclVersionJson)) {

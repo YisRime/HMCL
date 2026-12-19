@@ -4,7 +4,8 @@ plugins {
     `java-library`
 }
 
-val projectConfig = PropertiesUtils.load(providers.fileContents(rootProject.layout.projectDirectory.file("config/project.properties")))
+val projectConfig =
+    PropertiesUtils.load(providers.fileContents(rootProject.layout.projectDirectory.file("config/project.properties")))
 val minimumJavaVersion = projectConfig.getProperty("minimumJavaVersion").toInt()
 
 tasks.withType<JavaCompile> {
@@ -20,16 +21,50 @@ tasks.withType<Test> {
     jvmArgs("--add-opens=java.prefs/java.util.prefs=ALL-UNNAMED")
 }
 
+val headlessTest =
+    tasks.register<Test>("headlessTest") {
+        description = "Verifies migrated business code without JavaFX or JFoenix on the runtime classpath"
+        group = "verification"
+        // A full JDK can bundle JavaFX modules even after all JavaFX jars are removed below.
+        jvmArgs("--limit-modules=java.se,jdk.unsupported,jdk.zipfs,jdk.attach,jdk.crypto.ec")
+        systemProperty("java.awt.headless", "true")
+        testClassesDirs =
+            sourceSets.test
+                .get()
+                .output.classesDirs
+        classpath =
+            sourceSets.test.get().runtimeClasspath.filter {
+                !it.name.contains("javafx", ignoreCase = true) &&
+                    !it.name.contains("jfoenix", ignoreCase = true) &&
+                    !it.name.startsWith("fx-gson")
+            }
+        include(
+            "org/jackhuang/hmcl/util/state/**",
+            "org/jackhuang/hmcl/java/**",
+            "org/jackhuang/hmcl/task/TaskExecutionQueueTest*",
+            "org/jackhuang/hmcl/util/cache/**",
+            "org/jackhuang/hmcl/util/skin/**",
+            "org/jackhuang/hmcl/auth/**",
+            "org/jackhuang/hmcl/addon/datapack/**",
+            "org/jackhuang/hmcl/game/ChunkBaseLinksTest*",
+            "org/jackhuang/hmcl/game/WorldIconDataTest*"
+        )
+        systemProperty("hmcl.test.headless", "true")
+        shouldRunAfter(tasks.test)
+    }
+
+tasks.check {
+    dependsOn(headlessTest)
+}
+
 dependencies {
     api(libs.kala.compress.zip)
     api(libs.kala.compress.tar)
     api(libs.kala.encoding.detctor)
-    api(libs.simple.png.javafx)
     api(libs.gson)
     api(libs.tomlj)
     api(libs.xz)
     api(libs.lz4)
-    api(libs.fx.gson)
     api(libs.asm)
     api(libs.nanohttpd)
     api(libs.jsoup)
@@ -96,28 +131,30 @@ tasks.register("updateAmdGpuIDs") {
             writer.write("# https://gitlab.freedesktop.org/mesa/libdrm/-/blob/$commit/data/amdgpu.ids\n")
             writer.write("#\n")
 
-            val linePattern = """(?<deviceId>[0-9A-F]{4}),\s+(?<revisionId>[0-9A-Z]{2}),\s+(?<productName>.+)""".toPattern()
+            val linePattern =
+                """(?<deviceId>[0-9A-F]{4}),\s+(?<revisionId>[0-9A-Z]{2}),\s+(?<productName>.+)""".toPattern()
 
             val lines = rawContent.lines()
             lines.forEachIndexed { index, line ->
-                val normalized = line
-                    // Replace non-breaking space with normal space
-                    .replace('\u00A0', ' ')
-                    // Replace narrow non-breaking space with normal space
-                    .replace('\u202f', ' ')
-                    .trim()
-                    .let {
-                        val matcher = linePattern.matcher(it)
-                        if (matcher.matches()) {
-                            val deviceId = matcher.group("deviceId")
-                            val revisionId = matcher.group("revisionId")
-                            val productName = matcher.group("productName")
+                val normalized =
+                    line
+                        // Replace non-breaking space with normal space
+                        .replace('\u00A0', ' ')
+                        // Replace narrow non-breaking space with normal space
+                        .replace('\u202f', ' ')
+                        .trim()
+                        .let {
+                            val matcher = linePattern.matcher(it)
+                            if (matcher.matches()) {
+                                val deviceId = matcher.group("deviceId")
+                                val revisionId = matcher.group("revisionId")
+                                val productName = matcher.group("productName")
 
-                            "$deviceId,\t$revisionId,\t$productName"
-                        } else {
-                            it
+                                "$deviceId,\t$revisionId,\t$productName"
+                            } else {
+                                it
+                            }
                         }
-                    }
 
                 if (normalized.isNotEmpty() || index != lines.lastIndex) {
                     writer.write(normalized)

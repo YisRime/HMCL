@@ -4,9 +4,6 @@ package org.jackhuang.hmcl.setting;
 
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonObject;
-import javafx.beans.InvalidationListener;
-import javafx.collections.ListChangeListener;
-import javafx.collections.ObservableList;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.AccountID;
@@ -18,8 +15,10 @@ import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 import org.jetbrains.annotations.UnknownNullability;
 
 import java.io.IOException;
@@ -137,7 +136,8 @@ public final class SettingsManager {
             "game directories",
             GameDirectories.class,
             GameDirectories.CURRENT_SCHEMA,
-            GameDirectories::new);
+            GameDirectories::new,
+            JsonUtils.GSON);
 
     /// The user game directory file helper.
     private static final JsonSettingFile<GameDirectories> USER_GAME_DIRECTORIES_FILE = new JsonSettingFile<>(
@@ -145,7 +145,8 @@ public final class SettingsManager {
             "user game directories",
             GameDirectories.class,
             GameDirectories.CURRENT_SCHEMA,
-            GameDirectories::new);
+            GameDirectories::new,
+            JsonUtils.GSON);
 
     /// The detached game settings file helper.
     private static final JsonSettingFile<GameSettingsPresets> GAME_SETTINGS_FILE = new JsonSettingFile<>(
@@ -153,7 +154,8 @@ public final class SettingsManager {
             "game settings",
             GameSettingsPresets.class,
             GameSettingsPresets.CURRENT_SCHEMA,
-            GameSettingsPresets::new);
+            GameSettingsPresets::new,
+            JsonUtils.GSON);
 
     /// The detached account metadata file helper.
     private static final JsonSettingFile<AccountMetadataStore> GAME_ACCOUNTS_FILE = new JsonSettingFile<>(
@@ -161,7 +163,8 @@ public final class SettingsManager {
             "accounts",
             AccountMetadataStore.class,
             AccountMetadataStore.CURRENT_SCHEMA,
-            AccountMetadataStore::new);
+            AccountMetadataStore::new,
+            JsonUtils.GSON);
 
     /// The shared account metadata file helper.
     private static final JsonSettingFile<AccountMetadataStore> USER_GAME_ACCOUNTS_FILE = new JsonSettingFile<>(
@@ -169,7 +172,8 @@ public final class SettingsManager {
             "user accounts",
             AccountMetadataStore.class,
             AccountMetadataStore.CURRENT_SCHEMA,
-            AccountMetadataStore::new);
+            AccountMetadataStore::new,
+            JsonUtils.GSON);
 
     /// The detached account private data file helper.
     private static final JsonSettingFile<AccountPrivateData> GAME_ACCOUNT_PRIVATE_DATA_FILE = new JsonSettingFile<>(
@@ -177,7 +181,8 @@ public final class SettingsManager {
             "game account private data",
             AccountPrivateData.class,
             AccountPrivateData.CURRENT_SCHEMA,
-            AccountPrivateData::new);
+            AccountPrivateData::new,
+            JsonUtils.GSON);
 
     /// The shared account private data file helper.
     private static final JsonSettingFile<AccountPrivateData> USER_GAME_ACCOUNT_PRIVATE_DATA_FILE = new JsonSettingFile<>(
@@ -185,7 +190,8 @@ public final class SettingsManager {
             "user game account private data",
             AccountPrivateData.class,
             AccountPrivateData.CURRENT_SCHEMA,
-            AccountPrivateData::new);
+            AccountPrivateData::new,
+            JsonUtils.GSON);
 
     /// The detached launcher state file helper.
     private static final JsonSettingFile<LauncherState> STATE_FILE = new JsonSettingFile<>(
@@ -193,7 +199,8 @@ public final class SettingsManager {
             "launcher state",
             LauncherState.class,
             LauncherState.CURRENT_SCHEMA,
-            LauncherState::new);
+            LauncherState::new,
+            JsonUtils.GSON);
 
     /// The detached authlib-injector server list file helper.
     private static final JsonSettingFile<AuthlibInjectorServerList> AUTHLIB_INJECTOR_SERVERS_FILE = new JsonSettingFile<>(
@@ -201,7 +208,8 @@ public final class SettingsManager {
             "authlib-injector servers",
             AuthlibInjectorServerList.class,
             AuthlibInjectorServerList.CURRENT_SCHEMA,
-            AuthlibInjectorServerList::createDefault);
+            AuthlibInjectorServerList::createDefault,
+            JsonUtils.GSON);
 
     /// The authlib-injector server metadata cache file helper.
     private static final JsonSettingFile<AuthlibInjectorServerMetadataCache> AUTHLIB_INJECTOR_SERVER_METADATA_CACHE_FILE =
@@ -210,7 +218,8 @@ public final class SettingsManager {
                     "authlib-injector server metadata cache",
                     AuthlibInjectorServerMetadataCache.class,
                     AuthlibInjectorServerMetadataCache.CURRENT_SCHEMA,
-                    AuthlibInjectorServerMetadataCache::new);
+                    AuthlibInjectorServerMetadataCache::new,
+                    JsonUtils.GSON);
 
     /// The user settings file helper.
     private static final JsonSettingFile<UserSettings> USER_SETTINGS_FILE = new JsonSettingFile<>(
@@ -218,7 +227,8 @@ public final class SettingsManager {
             "user settings",
             UserSettings.class,
             UserSettings.CURRENT_SCHEMA,
-            UserSettings::new);
+            UserSettings::new,
+            JsonUtils.GSON);
 
     /// The user state file helper.
     private static final JsonSettingFile<UserState> USER_STATE_FILE = new JsonSettingFile<>(
@@ -226,7 +236,8 @@ public final class SettingsManager {
             "user state",
             UserState.class,
             UserState.CURRENT_SCHEMA,
-            UserState::new);
+            UserState::new,
+            JsonUtils.GSON);
 
     /// The loaded per-workspace launcher settings.
     private static @UnknownNullability LauncherSettings launcherSettings;
@@ -256,7 +267,7 @@ public final class SettingsManager {
     private static @UnknownNullability AuthlibInjectorServerMetadataCache authlibInjectorServerMetadataCache;
 
     /// Metadata cache listeners installed on loaded authlib-injector servers.
-    private static final Map<AuthlibInjectorServer, InvalidationListener> authlibInjectorServerMetadataListeners =
+    private static final Map<AuthlibInjectorServer, Subscription> authlibInjectorServerMetadataListeners =
             new IdentityHashMap<>();
 
     /// The loaded detached account metadata store.
@@ -446,18 +457,28 @@ public final class SettingsManager {
         return userGameAccountPrivateData;
     }
 
-    /// Returns the per-workspace authlib-injector servers.
-    public static ObservableList<AuthlibInjectorServer> getAuthlibInjectorServers() {
+    /// Returns an immutable snapshot of per-workspace authlib-injector servers.
+    public static @Unmodifiable List<AuthlibInjectorServer> getAuthlibInjectorServers() {
         return authlibInjectorServers().getServers();
     }
 
-    /// Returns the per-workspace account metadata records.
-    public static ObservableList<JsonObject> getAccountMetadataRecords() {
+    /// Adds a normalized endpoint if it is not already configured.
+    public static void addAuthlibInjectorServer(AuthlibInjectorServer server) {
+        authlibInjectorServers().addServer(server);
+    }
+
+    /// Removes a configured endpoint and its cached metadata through the existing change subscriptions.
+    public static void removeAuthlibInjectorServer(AuthlibInjectorServer server) {
+        authlibInjectorServers().removeServer(server);
+    }
+
+    /// Returns an unmodifiable per-workspace metadata snapshot with caller-owned JSON records.
+    public static @Unmodifiable List<JsonObject> getAccountMetadataRecords() {
         return gameAccounts().getAccounts();
     }
 
-    /// Returns the shared account metadata records.
-    public static ObservableList<JsonObject> getUserAccountMetadataRecords() {
+    /// Returns an unmodifiable shared metadata snapshot with caller-owned JSON records.
+    public static @Unmodifiable List<JsonObject> getUserAccountMetadataRecords() {
         return userGameAccounts().getAccounts();
     }
 
@@ -495,7 +516,7 @@ public final class SettingsManager {
         accountsFile.backupAndOverwriteSync(snapshot.metadata());
 
         accounts.setSchema(AccountMetadataStore.CURRENT_SCHEMA);
-        accounts.getAccounts().setAll(snapshot.metadata().getAccounts());
+        accounts.setAccounts(snapshot.metadata().getAccounts());
         accounts.setSavable(true);
         accounts.setBackupOnNextSave(false);
         privateData.setSchema(AccountPrivateData.CURRENT_SCHEMA);
@@ -619,7 +640,7 @@ public final class SettingsManager {
                             accountPrivateData, defaultPrivateData, privateDataStores, movePrivateDataToDefaultStore, true);
             boolean metadataChanged = !metadataAccounts.equals(accounts.getAccounts());
             if (metadataChanged) {
-                accounts.getAccounts().setAll(metadataAccounts);
+                accounts.setAccounts(metadataAccounts);
             }
             saveAccountMetadataStore(
                     accounts,
@@ -906,7 +927,7 @@ public final class SettingsManager {
     }
 
     /// Returns the loaded per-workspace game directory store.
-    static GameDirectories localGameDirectories() {
+    public static GameDirectories localGameDirectories() {
         if (localGameDirectories == null) {
             throw new IllegalStateException("Game directories haven't been loaded");
         }
@@ -914,15 +935,15 @@ public final class SettingsManager {
     }
 
     /// Returns the loaded user game directory store.
-    static GameDirectories userGameDirectories() {
+    public static GameDirectories userGameDirectories() {
         if (userGameDirectories == null) {
             throw new IllegalStateException("Game directories haven't been loaded");
         }
         return userGameDirectories;
     }
 
-    /// Returns the reusable game setting presets.
-    public static ObservableList<GameSettings.Preset> getGameSettings() {
+    /// Returns an immutable membership snapshot of reusable game setting presets.
+    public static @Unmodifiable List<GameSettings.Preset> getGameSettings() {
         return gameSettingsPresets().getPresets();
     }
 
@@ -946,7 +967,7 @@ public final class SettingsManager {
 
         setting = new GameSettings.Preset(gameSettingsPresets().newPresetId());
         setting.autoNameNumberProperty().setValue(1);
-        getGameSettings().add(setting);
+        gameSettingsPresets().addPreset(setting);
         settings().defaultGameSettingsPresetProperty().set(setting.idProperty().getValue());
         return setting;
     }
@@ -1098,7 +1119,7 @@ public final class SettingsManager {
 
         Locale.setDefault(settings().languageProperty().get().getLocale());
         I18n.setLocale(launcherSettings.languageProperty().get());
-        LOG.setLogRetention(userSettings().logRetentionProperty().get());
+        LOG.setLogRetention(userSettings().getLogRetention());
         loadGameDirectories(migratedDetachedSettings.gameDirectories());
         gameSettingsAccess = loadGameSettingsPresets(migratedDetachedSettings.gameSettingsPresets());
         launcherStateAccess = loadLauncherState(migratedDetachedSettings.launcherState());
@@ -1125,7 +1146,7 @@ public final class SettingsManager {
         }
 
         if (launcherSettings.isSavable()) {
-            launcherSettings.addListener(source -> {
+            launcherSettings.onChange(() -> {
                 if (launcherSettings.isBackupOnNextSave()) {
                     launcherSettings.setBackupOnNextSave(false);
                     SettingFileUtils.backupInvalidConfig(SETTINGS_LOCATION);
@@ -1413,15 +1434,13 @@ public final class SettingsManager {
             bindAuthlibInjectorServerMetadataCache(server, false);
         }
 
-        authlibInjectorServers().getServers().addListener((ListChangeListener<AuthlibInjectorServer>) change -> {
-            while (change.next()) {
-                for (AuthlibInjectorServer server : change.getRemoved()) {
+        authlibInjectorServers().serversState().subscribe((previous, current) -> {
+            for (AuthlibInjectorServer server : previous) {
+                if (current.stream().noneMatch(candidate -> candidate == server))
                     unbindAuthlibInjectorServerMetadataCache(server);
-                }
-                for (AuthlibInjectorServer server : change.getAddedSubList()) {
-                    bindAuthlibInjectorServerMetadataCache(server, true);
-                }
             }
+            for (AuthlibInjectorServer server : current)
+                bindAuthlibInjectorServerMetadataCache(server, true);
         });
     }
 
@@ -1436,19 +1455,20 @@ public final class SettingsManager {
         AuthlibInjectorServerMetadataCache cache = authlibInjectorServerMetadataCache();
         cache.initialize(server, storeExistingMetadata);
 
-        InvalidationListener listener = ignored -> cache.store(server);
-        server.addListener(listener);
+        Subscription listener = server.onChange(() -> {
+            if (getAuthlibInjectorServers().stream().anyMatch(candidate -> candidate == server))
+                cache.store(server);
+        });
         authlibInjectorServerMetadataListeners.put(server, listener);
     }
 
     /// Disconnects one server from the metadata cache and removes its cached metadata.
     private static void unbindAuthlibInjectorServerMetadataCache(AuthlibInjectorServer server) {
-        InvalidationListener listener = authlibInjectorServerMetadataListeners.remove(server);
-        if (listener != null) {
-            server.removeListener(listener);
-        }
-
-        authlibInjectorServerMetadataCache().remove(server);
+        @Nullable Subscription listener = authlibInjectorServerMetadataListeners.remove(server);
+        if (listener != null)
+            listener.close();
+        if (!getAuthlibInjectorServers().contains(server))
+            authlibInjectorServerMetadataCache().remove(server);
     }
 
     /// Loads shared account private data.

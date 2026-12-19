@@ -5,35 +5,30 @@ package org.jackhuang.hmcl.ui.game;
 import com.jfoenix.controls.JFXButton;
 import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableValue;
-import javafx.collections.ListChangeListener;
-import javafx.collections.ObservableList;
 import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.layout.HBox;
 import org.jackhuang.hmcl.setting.GameSettings;
-import org.jackhuang.hmcl.setting.GameSettingsPresetID;
-import org.jackhuang.hmcl.setting.SettingsManager;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.WeakListenerHolder;
+import org.jackhuang.hmcl.ui.binding.FXStateList;
 import org.jackhuang.hmcl.ui.construct.ComponentSublist;
 import org.jackhuang.hmcl.ui.construct.LineButton;
 import org.jackhuang.hmcl.ui.construct.PromptDialogPane;
 import org.jackhuang.hmcl.ui.construct.RadioChoiceList;
 import org.jackhuang.hmcl.util.Holder;
-import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.i18n.I18n;
-import org.jackhuang.hmcl.util.i18n.LocalizedText;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
 import java.util.function.Consumer;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 /// Displays and edits global game setting presets.
@@ -50,6 +45,10 @@ final class PresetManagementPane extends ComponentSublist {
 
     /// The rendered preset choices.
     private final RadioChoiceList<GameSettings.Preset> presetItem = new RadioChoiceList<>();
+
+    /// UI-owned membership view used by list controls and count bindings.
+    private final FXStateList<GameSettings.Preset> presets =
+            new FXStateList<>(SettingsApplication.gameSettingsPresets().presetsState());
 
     /// Creates a preset management pane.
     PresetManagementPane(
@@ -73,22 +72,7 @@ final class PresetManagementPane extends ComponentSublist {
 
     /// Returns the display name for a preset.
     static String getPresetDisplayName(GameSettings.Preset setting) {
-        @Nullable String name = getPresetCustomName(setting);
-        if (StringUtils.isNotBlank(name)) {
-            return name;
-        }
-
-        Integer autoNameNumber = setting.autoNameNumberProperty().getValue();
-        if (autoNameNumber == null) {
-            return setting.idProperty().getValue().toString();
-        }
-        return i18n("settings.type.global.preset.auto_name", autoNameNumber);
-    }
-
-    /// Returns the custom preset name in the current locale.
-    private static @Nullable String getPresetCustomName(GameSettings.Preset setting) {
-        @Nullable LocalizedText name = setting.nameProperty().getValue();
-        return name != null ? name.getText(I18n.getLocale().getCandidateLocales()) : null;
+        return SettingsApplication.getPresetDisplayName(setting);
     }
 
     /// Returns the preset currently selected by the owning page.
@@ -104,10 +88,10 @@ final class PresetManagementPane extends ComponentSublist {
             updating.value = true;
             try {
                 List<RadioChoiceList.Choice<GameSettings.Preset>> choices = new ArrayList<>();
-                for (GameSettings.Preset setting : SettingsManager.getGameSettings()) {
+                for (GameSettings.Preset setting : SettingsApplication.getGameSettings()) {
                     choices.add(new PresetChoice(setting));
                 }
-                presetItem.setFallbackValue(SettingsManager.getDefaultGameSettingsPresetOrCreate());
+                presetItem.setFallbackValue(SettingsApplication.getDefaultGameSettingsPresetOrCreate());
                 presetItem.setChoices(choices);
                 presetItem.setSelectedValue(getCurrentPreset());
                 updateDescription();
@@ -115,20 +99,12 @@ final class PresetManagementPane extends ComponentSublist {
                 updating.value = false;
             }
         };
-        ListChangeListener<GameSettings.Preset> updateItems = change -> {
-            boolean rebuild = false;
-            while (change.next()) {
-                if (change.wasAdded() || change.wasRemoved() || change.wasPermutated()) {
-                    rebuild = true;
-                }
-            }
-
-            if (rebuild) {
-                rebuildItems.run();
-            } else {
-                updateLabels();
-            }
-        };
+        // Membership changes rebuild choices; nested edits only refresh their labels.
+        final Holder<@Unmodifiable List<GameSettings.Preset>> previous = new Holder<>(List.copyOf(presets));
+        presets.addListener((javafx.beans.InvalidationListener) observable -> {
+            previous.value = List.copyOf(presets);
+            rebuildItems.run();
+        });
 
         presetItem.selectedValueProperty().addListener((observable, oldValue, newValue) -> {
             if (!updating.value && newValue != null) {
@@ -146,7 +122,10 @@ final class PresetManagementPane extends ComponentSublist {
             }
         });
 
-        SettingsManager.getGameSettings().addListener(holder.weak(updateItems));
+        holder.listen(SettingsApplication.gameSettingsPresets(), observable -> {
+            if (previous.value.equals(SettingsApplication.getGameSettings()))
+                updateLabels();
+        });
         rebuildItems.run();
     }
 
@@ -164,70 +143,44 @@ final class PresetManagementPane extends ComponentSublist {
         setDescription(setting != null ? getPresetDisplayName(setting) : "");
     }
 
-    // Used to check the preset name.
-    private boolean isPresetNameExists(String name, @Nullable GameSettings.Preset excludeSetting) {
-        return SettingsManager.getGameSettings().stream()
-                .filter(setting -> excludeSetting == null || setting != excludeSetting)
-                .anyMatch(setting -> Objects.equals(name, getPresetDisplayName(setting)));
-    }
-
     /// Creates a new preset and selects it for editing.
     private void createPreset() {
-        int number = SettingsManager.gameSettingsPresets().newPresetAutoNameNumber();
+        int number = SettingsApplication.gameSettingsPresets().newPresetAutoNameNumber();
         PromptDialogPane.Builder.StringQuestion nameQuestion =
                 new PromptDialogPane.Builder.StringQuestion("", "")
                         .setPromptText(i18n("settings.type.global.preset.auto_name", number));
         Controllers.prompt(new PromptDialogPane.Builder(i18n("settings.type.global.preset.create"), (questions, handler) -> {
             String name = (String) questions.get(0).getValue();
-
-            if (StringUtils.isNotBlank(name)) {
-                String trimmedName = name.trim();
-                if (isPresetNameExists(trimmedName, null)) {
-                    handler.reject(i18n("settings.type.global.preset.duplicate_name"));
-                    return;
-                }
+            try {
+                GameSettings.Preset setting = SettingsApplication.createPreset(name);
+                selectPreset.accept(setting);
+                handler.resolve();
+            } catch (IllegalArgumentException e) {
+                handler.reject(e.getMessage());
             }
-
-            GameSettings.Preset setting = new GameSettings.Preset(SettingsManager.gameSettingsPresets().newPresetId());
-            if (StringUtils.isBlank(name)) {
-                setting.autoNameNumberProperty().setValue(number);
-            } else {
-                setting.nameProperty().setValue(LocalizedText.plain(name.trim()));
-            }
-            SettingsManager.getGameSettings().add(setting);
-            selectPreset.accept(setting);
-            handler.resolve();
         }).addQuestion(nameQuestion));
     }
 
     /// Asks the user for a new preset name.
     private void renamePreset(GameSettings.Preset setting) {
-        @Nullable String currentName = getPresetCustomName(setting);
+        @Nullable String currentName = SettingsApplication.getPresetCustomName(setting);
         PromptDialogPane.Builder.StringQuestion nameQuestion =
                 new PromptDialogPane.Builder.StringQuestion("", currentName != null ? currentName : "")
                         .setPromptText(getPresetDisplayName(setting));
         Controllers.prompt(new PromptDialogPane.Builder(i18n("settings.type.global.preset.rename"), (questions, handler) -> {
             String name = (String) questions.get(0).getValue();
-            if (StringUtils.isBlank(name)) {
-                handler.reject(i18n("input.not_empty"));
-                return;
+            try {
+                SettingsApplication.renamePreset(setting, name);
+                handler.resolve();
+            } catch (IllegalArgumentException e) {
+                handler.reject(e.getMessage());
             }
-
-            String trimmedName = name.trim();
-            if (isPresetNameExists(trimmedName, setting)) {
-                handler.reject(i18n("settings.type.global.preset.duplicate_name"));
-                return;
-            }
-
-            setting.nameProperty().setValue(LocalizedText.plain(trimmedName));
-            setting.autoNameNumberProperty().setValue(null);
-            handler.resolve();
         }).addQuestion(nameQuestion));
     }
 
     /// Asks the user to confirm removing the given preset.
     private void confirmRemovePreset(GameSettings.Preset setting) {
-        if (SettingsManager.getGameSettings().size() <= 1) {
+        if (!SettingsApplication.canRemovePreset()) {
             return;
         }
 
@@ -240,24 +193,9 @@ final class PresetManagementPane extends ComponentSublist {
 
     /// Removes a preset and selects another preset for editing.
     private void removePreset(GameSettings.Preset setting) {
-        ObservableList<GameSettings.Preset> settings = SettingsManager.getGameSettings();
-        int index = settings.indexOf(setting);
-        if (index < 0 || settings.size() <= 1) {
-            return;
-        }
-
         boolean removedCurrentPreset = Objects.equals(getCurrentPreset(), setting);
-        GameSettings.Preset next = settings.get(index == 0 ? 1 : index - 1);
-        GameSettingsPresetID removedId = setting.idProperty().getValue();
-        if (Objects.equals(settings().defaultGameSettingsPresetProperty().get(), removedId)) {
-            settings().defaultGameSettingsPresetProperty().set(next.idProperty().getValue());
-        }
-
-        settings.remove(index);
-        if (SettingsManager.getGameSettings(settings().defaultGameSettingsPresetProperty().get()) == null) {
-            settings().defaultGameSettingsPresetProperty().set(next.idProperty().getValue());
-        }
-        if (removedCurrentPreset) {
+        GameSettings.Preset next = SettingsApplication.removePreset(setting);
+        if (removedCurrentPreset && next != null) {
             selectPreset.accept(next);
         }
     }
@@ -281,8 +219,8 @@ final class PresetManagementPane extends ComponentSublist {
 
             JFXButton removeButton = FXUtils.newToggleButton4(SVG.DELETE_FOREVER, 14);
             removeButton.disableProperty().bind(Bindings.createBooleanBinding(
-                    () -> SettingsManager.getGameSettings().size() <= 1,
-                    SettingsManager.getGameSettings()));
+                    () -> !SettingsApplication.canRemovePreset(),
+                    presets));
             removeButton.setOnAction(event -> {
                 confirmRemovePreset(getValue());
                 event.consume();

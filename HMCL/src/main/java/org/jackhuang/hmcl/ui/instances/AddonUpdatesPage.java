@@ -21,18 +21,16 @@ import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.addon.update.AddonUpdate;
-import org.jackhuang.hmcl.addon.LocalAddonFile;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.addon.RemoteAddonRepository;
-import org.jackhuang.hmcl.addon.mod.LocalModFile;
-import org.jackhuang.hmcl.addon.resourcepack.ResourcePackFile;
-import org.jackhuang.hmcl.image.ImageLoaders;
-import org.jackhuang.hmcl.setting.DownloadProviders;
+import org.jackhuang.hmcl.addon.mod.ModLoaderType;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
+import org.jackhuang.hmcl.application.AddonApplication;
+import org.jackhuang.hmcl.application.DownloadApplication;
 import org.jackhuang.hmcl.setting.GameInstanceIconType;
-import org.jackhuang.hmcl.addon.update.AddonUpdateTask;
 import org.jackhuang.hmcl.addon.update.AddonUpdates;
-import org.jackhuang.hmcl.download.DownloadProvider;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.download.DownloadSource;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -42,20 +40,15 @@ import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.util.Lazy;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
-import org.jackhuang.hmcl.util.io.CSVTable;
-import org.jackhuang.hmcl.util.javafx.ItemPropertyAsyncCache;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.binding.ItemPropertyAsyncCache;
 import org.jetbrains.annotations.Nullable;
 
 import java.lang.ref.WeakReference;
-import org.jackhuang.hmcl.util.javafx.Subscription;
+import org.jackhuang.hmcl.ui.binding.FXSubscription;
 
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.stream.Collectors;
 
 import static org.jackhuang.hmcl.ui.FXUtils.onEscPressed;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -64,13 +57,13 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
     private final ReadOnlyObjectWrapper<State> state = new ReadOnlyObjectWrapper<>(DecoratorPage.State.fromTitle(i18n("addon.check_update")));
 
-    private final DownloadProvider downloadProvider;
+    private final DownloadSource downloadProvider;
     private final Path localAddonDirectory;
     private final ObservableList<AddonUpdateObject> objects;
 
     private final JFXListView<AddonUpdateObject> listView;
 
-    public AddonUpdatesPage(DownloadProvider downloadProvider, Path localAddonDirectory, AddonUpdates updates) {
+    public AddonUpdatesPage(DownloadSource downloadProvider, Path localAddonDirectory, AddonUpdates updates) {
         this.downloadProvider = downloadProvider;
         this.localAddonDirectory = localAddonDirectory;
 
@@ -124,11 +117,11 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
 
             JFXCheckBox showPreviewCheck = new JFXCheckBox(i18n("addon.check_update.preview"));
             {
-                List<Subscription> subscriptions = new ArrayList<>();
+                List<FXSubscription> subscriptions = new ArrayList<>();
                 FXUtils.onChangeAndOperate(showPreviewCheck.selectedProperty(), preview -> {
                     if (preview) objects.setAll(common.get());
                     else objects.setAll(release.get());
-                    subscriptions.forEach(Subscription::unsubscribe);
+                    subscriptions.forEach(FXSubscription::unsubscribe);
                     subscriptions.clear();
                     subscriptions.addAll(FXUtils.bindAllEnabled(allEnabledBox.selectedProperty(), objects.stream().map(AddonUpdateObject::enabledProperty).toArray(BooleanProperty[]::new)));
                 });
@@ -155,7 +148,7 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
     }
 
     private void updateFiles() {
-        AddonUpdateTask task = new AddonUpdateTask(
+        Task<AddonApplication.AddonUpdateResult> task = AddonApplication.updateAddons(
                 downloadProvider,
                 localAddonDirectory,
                 objects.stream()
@@ -164,11 +157,12 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
                         .toList()
         );
         Controllers.taskDialog(
-                task.whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+                task.whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                     fireEvent(new PageCloseEvent());
-                    if (!task.getFailedAddons().isEmpty()) {
+                    List<String> failedAddons = result != null ? result.failedAddonFileNames() : List.of();
+                    if (!failedAddons.isEmpty()) {
                         Controllers.dialog(i18n("addon.check_update.failed_download") + "\n" +
-                                        task.getFailedAddons().stream().map(LocalAddonFile::getFileName).collect(Collectors.joining("\n")),
+                                        String.join("\n", failedAddons),
                                 i18n("install.failed"),
                                 MessageDialogPane.MessageType.ERROR);
                     }
@@ -182,33 +176,20 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
     }
 
     private void exportList() {
-        Path path = Paths.get("hmcl-mod-update-list-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss")) + ".csv").toAbsolutePath();
+        List<AddonApplication.UpdateListRow> rows = objects.stream()
+                .map(item -> new AddonApplication.UpdateListRow(
+                        item.getFileName(), item.getCurrentVersion(), item.getTargetVersion(), item.getSource()))
+                .toList();
 
-        Controllers.taskDialog(Task.runAsync(() -> {
-            CSVTable csvTable = new CSVTable();
-
-            csvTable.set(0, 0, "Source File Name");
-            csvTable.set(1, 0, "Current Version");
-            csvTable.set(2, 0, "Target Version");
-            csvTable.set(3, 0, "Update Source");
-
-            for (int i = 0; i < objects.size(); i++) {
-                csvTable.set(0, i + 1, objects.get(i).getFileName());
-                csvTable.set(1, i + 1, objects.get(i).getCurrentVersion());
-                csvTable.set(2, i + 1, objects.get(i).getTargetVersion());
-                csvTable.set(3, i + 1, objects.get(i).getSource());
-            }
-
-            csvTable.write(path);
-
-            FXUtils.showFileInExplorer(path);
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
-            if (exception == null) {
-                Controllers.dialog(path.toString(), i18n("message.success"));
-            } else {
-                Controllers.dialog("", i18n("message.error"), MessageDialogPane.MessageType.ERROR);
-            }
-        }), i18n("button.export"), TaskCancellationAction.NORMAL);
+        Controllers.taskDialog(Task.supplyAsync(() -> AddonApplication.exportUpdateList(rows))
+                .whenCompleteAsync(FXExecutors.executor(), (path, exception) -> {
+                    if (exception == null) {
+                        FXUtils.showFileInExplorer(path);
+                        Controllers.dialog(path.toString(), i18n("message.success"));
+                    } else {
+                        Controllers.dialog("", i18n("message.error"), MessageDialogPane.MessageType.ERROR);
+                    }
+                }), i18n("button.export"), TaskCancellationAction.NORMAL);
     }
 
     @Override
@@ -239,7 +220,7 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
                 case MODRINTH -> i18n("addon.modrinth");
             };
 
-            this.enabled.set(!data.localAddonFile().isDisabled());
+            this.enabled.set(!AddonApplication.isUpdateDisabled(data));
 
             this.iconCache = new ItemPropertyAsyncCache.Soft<>(this, this::loadIcon, this::getDefaultIcon);
         }
@@ -256,12 +237,8 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
             return enabled;
         }
 
-        public LocalAddonFile<?> getLocalAddonFile() {
-            return data.localAddonFile();
-        }
-
         public String getFileName() {
-            return data.localAddonFile().getFileName();
+            return AddonApplication.getUpdateFileName(data);
         }
 
         public String getCurrentVersion() {
@@ -281,26 +258,13 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
         }
 
         private @Nullable Image getDefaultIcon() {
-            if (data.localAddonFile() instanceof LocalModFile localModFile) {
-                return GameInstanceIconType
-                    .getIconType(localModFile.getModLoaderType())
-                    .getIcon();
-            }
-
-            return null;
+            @Nullable ModLoaderType loaderType = AddonApplication.getUpdateModLoaderType(data);
+            return loaderType != null ? InstanceIcons.bundled(GameInstanceIconType.getIconType(loaderType)) : null;
         }
 
         /// Loads the addon icon, falling back to the mod loader icon or null for other addons.
         private @Nullable Image loadIcon() {
-            @Nullable Image image;
-            if (data.localAddonFile() instanceof LocalModFile localModFile) {
-                image = localModFile.loadIcon(ImageLoaders.DEFAULT);
-            } else if (data.localAddonFile() instanceof ResourcePackFile resourcePackFile) {
-                image = resourcePackFile.loadIcon(ImageLoaders.DEFAULT);
-            } else {
-                return getDefaultIcon();
-            }
-
+            @Nullable Image image = AddonApplication.loadUpdateIcon(data, ImageLoaders.DEFAULT);
             return FXUtils.isValidIcon(image) ? image : this.getDefaultIcon();
         }
     }
@@ -375,21 +339,15 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
 
             item.iconCache.attachValue(imageContainer.imageProperty(), new WeakReference<>(this.itemProperty()));
 
-            LocalAddonFile<?> addonFile = item.getLocalAddonFile();
-
             var tags = new ArrayList<Tag>(3);
-            if (addonFile instanceof LocalModFile modFile)
-                tags.add(new Tag(modFile.getId()));
+            @Nullable String modId = AddonApplication.getUpdateModId(item.data);
+            if (modId != null)
+                tags.add(new Tag(modId));
             tags.add(new Tag(item.getSource()));
             tags.add(new Tag(item.getTargetVersionType()));
             content.getTags().setAll(tags);
 
-            if (addonFile instanceof LocalModFile modFile) {
-                content.setTitle(modFile.getName());
-            } else if (addonFile instanceof ResourcePackFile resourcePackFile) {
-                content.setTitle(resourcePackFile.getFileName());
-            }
-
+            content.setTitle(AddonApplication.getUpdateDisplayName(item.data));
             content.setSubtitle(item.getCurrentVersion() + " → " + item.getTargetVersion());
 
             setGraphic(pane);
@@ -440,17 +398,13 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
 
         private void loadChangelog(AddonUpdateObject object, SpinnerPane spinnerPane, ScrollPane scrollPane) {
             spinnerPane.setLoading(true);
-            RemoteAddonRepository repo = object.data.targetVersion().source().getRepository();
-            Task.supplyAsync(() -> {
-                if (object.changelog != null) return object.changelog;
-                RemoteAddon.Version version = object.data.targetVersion();
-                String raw = repo.getAddonChangelog(DownloadProviders.getDownloadProvider(), version.projectId(), version.versionId());
-                if ("238222".equals(object.data.targetVersion().projectId())) return raw;
-                return StringUtils.convertToHtml(raw);
-            }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            Task<String> task = object.changelog != null
+                    ? Task.supplyAsync(() -> object.changelog)
+                    : AddonApplication.loadChangelog(DownloadApplication.getDownloadSource(), object.data.targetVersion());
+            task.whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                 if (exception == null) {
                     object.changelog = StringUtils.isNotBlank(result) ? result : i18n("addon.changelog.empty");
-                    scrollPane.setContent(FXUtils.renderAddonChangelog(object.changelog, repo.getBaseUrl()));
+                    scrollPane.setContent(FXUtils.renderAddonChangelog(object.changelog, AddonApplication.getBaseUrl(object.data.targetVersion().source())));
                     ScrollUtils.installSmoothScrolling(scrollPane);
                     spinnerPane.setFailedReason(null);
                 } else {
@@ -461,9 +415,8 @@ public class AddonUpdatesPage extends BorderPane implements DecoratorPage {
         }
 
         private void loadVersionPageUrl(AddonUpdateObject object, JFXHyperlink button) {
-            Task.supplyAsync(() ->
-                    object.data.targetVersion().source().getRepository().getVersionPageUrl(object.data.targetVersion())
-            ).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            AddonApplication.loadVersionPageUrl(object.data.targetVersion())
+                    .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                 if (exception == null && StringUtils.isNotBlank(result)) {
                     button.setExternalLink(result);
                     button.setDisable(false);

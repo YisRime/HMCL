@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.terracotta;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXProgressBar;
 import javafx.beans.binding.Binding;
 import javafx.beans.property.DoubleProperty;
@@ -23,11 +24,9 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.text.TextFlow;
 import org.jackhuang.hmcl.application.GameLaunchApplication;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
-import org.jackhuang.hmcl.terracotta.TerracottaManager;
-import org.jackhuang.hmcl.terracotta.TerracottaMetadata;
+import org.jackhuang.hmcl.application.TerracottaApplication;
 import org.jackhuang.hmcl.terracotta.TerracottaState;
 import org.jackhuang.hmcl.terracotta.profile.TerracottaProfile;
 import org.jackhuang.hmcl.ui.*;
@@ -37,40 +36,36 @@ import org.jackhuang.hmcl.ui.instances.Instances;
 import org.jackhuang.hmcl.util.RegionUtils;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.io.Zipper;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
+import org.jackhuang.hmcl.ui.binding.BindingMapping;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
+import org.jetbrains.annotations.Nullable;
 
-import java.io.OutputStream;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ThreadLocalRandom;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.state;
+import static org.jackhuang.hmcl.application.SettingsApplication.state;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
-import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public class TerracottaControllerPage extends StackPane {
     private static final String FEEDBACK_TIP = "terracotta-feedback";
-    private static final ObjectProperty<TerracottaState> UI_STATE = new SimpleObjectProperty<>();
+    private static final FXStateBinding<TerracottaState> managerState =
+            new FXStateBinding<>(TerracottaApplication.stateState());
+    private static final ObjectProperty<TerracottaState> UI_STATE = new SimpleObjectProperty<>(managerState.get());
 
     static {
-        FXUtils.onChangeAndOperate(TerracottaManager.stateProperty(), state -> {
-            if (state != null) {
-                UI_STATE.set(state);
-            }
-        });
+        FXUtils.onChangeAndOperate(managerState, UI_STATE::set);
     }
 
     @SuppressWarnings("FieldCanBeLocal")
     private final Binding<Boolean> focusedBinding;
     @SuppressWarnings("FieldCanBeLocal")
     private final WeakListenerHolder holder = new WeakListenerHolder();
+    /// Owns the presentation bridge for a preparation state's download progress.
+    private @Nullable FXStateBinding<Double> preparingProgressBinding;
 
     /* FIXME: It's sucked to have such a long logic, containing UI for all states defined in TerracottaState, with unclear control flows.
          Consider moving UI into multiple files for each state respectively. */
@@ -81,7 +76,7 @@ public class TerracottaControllerPage extends StackPane {
 
         FXUtils.onChange(focusedBinding, focused -> {
             // Run daemon process only if HMCL is focused and is displaying current node.
-            TerracottaManager.switchDaemon(getScene() != null && focused);
+            TerracottaApplication.switchDaemon(getScene() != null && focused);
         });
 
         TransitionPane transition = new TransitionPane();
@@ -104,16 +99,16 @@ public class TerracottaControllerPage extends StackPane {
         }, files -> {
             Path path = files.get(0);
 
-            if (TerracottaManager.isInvalidBundle(path)) {
+            if (TerracottaApplication.isInvalidBundle(path)) {
                 Controllers.dialog(
-                        i18n("terracotta.from_local.file_name_mismatch", TerracottaMetadata.PACKAGE_NAME, FileUtils.getName(path)),
+                        i18n("terracotta.from_local.file_name_mismatch", TerracottaApplication.getPackageName(), FileUtils.getName(path)),
                         i18n("message.error"),
                         MessageDialogPane.MessageType.ERROR
                 );
                 return;
             }
 
-            TerracottaState.Preparing next = TerracottaManager.install(path);
+            TerracottaState.Preparing next = TerracottaApplication.install(path);
             if (next != null) {
                 UI_STATE.set(next);
             }
@@ -125,6 +120,10 @@ public class TerracottaControllerPage extends StackPane {
             }
 
             progressProperty.unbind();
+            if (preparingProgressBinding != null) {
+                preparingProgressBinding.dispose();
+                preparingProgressBinding = null;
+            }
 
             if (state instanceof TerracottaState.Bootstrap) {
                 statusProperty.set(i18n("terracotta.status.bootstrap"));
@@ -146,17 +145,17 @@ public class TerracottaControllerPage extends StackPane {
                 download.setSubtitle(i18n("terracotta.status.uninitialized.desc"));
                 download.setTrailingIcon(SVG.ARROW_FORWARD, ICON_SIZE);
                 download.setOnAction(event -> {
-                    TerracottaState.Preparing s = TerracottaManager.download();
+                    TerracottaState.Preparing s = TerracottaApplication.download();
                     if (s != null) {
                         UI_STATE.set(s);
                     }
 
                     if (uninitialized.hasLegacy() && I18n.isUseChinese()) {
-                        Object feedback = state().getShownTips().get(FEEDBACK_TIP);
+                        @Nullable Object feedback = state().getShownTips().get(FEEDBACK_TIP);
                         if (!(feedback instanceof Number number) || number.intValue() < 1) {
                             Controllers.confirm(i18n("terracotta.feedback.desc.update"), i18n("terracotta.feedback.title"), () -> {
-                                FXUtils.openLink(TerracottaMetadata.FEEDBACK_LINK);
-                                state().getShownTips().put(FEEDBACK_TIP, 1);
+                                FXUtils.openLink(TerracottaApplication.getFeedbackLink());
+                                state().setShownTip(FEEDBACK_TIP, 1);
                             }, () -> {
                             });
                         }
@@ -164,9 +163,11 @@ public class TerracottaControllerPage extends StackPane {
                 });
 
                 nodesProperty.setAll(body, download, getThirdPartyDownloadNodes());
-            } else if (state instanceof TerracottaState.Preparing) {
+            } else if (state instanceof TerracottaState.Preparing preparing) {
                 statusProperty.set(i18n("terracotta.status.preparing"));
-                progressProperty.bind(((TerracottaState.Preparing) state).progressProperty());
+                FXStateBinding<Double> progress = new FXStateBinding<>(preparing.progressState());
+                preparingProgressBinding = progress;
+                progressProperty.bind(progress);
                 nodesProperty.setAll(getThirdPartyDownloadNodes());
             } else if (state instanceof TerracottaState.Launching) {
                 statusProperty.set(i18n("terracotta.status.launching"));
@@ -191,7 +192,7 @@ public class TerracottaControllerPage extends StackPane {
                 host.setTrailingIcon(SVG.ARROW_FORWARD, ICON_SIZE);
                 host.setOnAction(event -> {
                     if (GameLaunchApplication.countManagedProcesses() >= 1) {
-                        TerracottaState.HostScanning s1 = TerracottaManager.setScanning();
+                        TerracottaState.HostScanning s1 = TerracottaApplication.setScanning();
                         if (s1 != null) {
                             UI_STATE.set(s1);
                         }
@@ -207,7 +208,7 @@ public class TerracottaControllerPage extends StackPane {
                                 launcherHelper.setDisableOfflineSkin();
                             });
                         }).addCancel(i18n("terracotta.status.waiting.host.launch.skip"), () -> {
-                            TerracottaState.HostScanning s1 = TerracottaManager.setScanning();
+                            TerracottaState.HostScanning s1 = TerracottaApplication.setScanning();
                             if (s1 != null) {
                                 UI_STATE.set(s1);
                             }
@@ -223,9 +224,9 @@ public class TerracottaControllerPage extends StackPane {
                 guest.setTrailingIcon(SVG.ARROW_FORWARD, ICON_SIZE);
                 guest.setOnAction(event -> {
                     Controllers.prompt(i18n("terracotta.status.waiting.guest.prompt.title"), (code, handler) -> {
-                        Task<TerracottaState.GuestConnecting> task = TerracottaManager.setGuesting(code);
+                        Task<TerracottaState.GuestConnecting> task = TerracottaApplication.setGuesting(code);
                         if (task != null) {
-                            task.whenCompleteAsync(Schedulers.javafx(), (s, e) -> {
+                            task.whenCompleteAsync(FXExecutors.executor(), (s, e) -> {
                                 if (e != null) {
                                     handler.reject(i18n("terracotta.status.waiting.guest.prompt.invalid"));
                                 } else {
@@ -245,7 +246,7 @@ public class TerracottaControllerPage extends StackPane {
                     feedback.setTitle(i18n("terracotta.feedback.title"));
                     feedback.setSubtitle(i18n("terracotta.feedback.desc"));
                     feedback.setTrailingIcon(SVG.OPEN_IN_NEW, ICON_SIZE);
-                    feedback.setOnAction(event -> FXUtils.openLink(TerracottaMetadata.FEEDBACK_LINK));
+                    feedback.setOnAction(event -> FXUtils.openLink(TerracottaApplication.getFeedbackLink()));
 
                     nodesProperty.setAll(flow, host, guest, feedback);
                 } else {
@@ -264,7 +265,7 @@ public class TerracottaControllerPage extends StackPane {
                 room.setTitle(i18n("terracotta.back"));
                 room.setSubtitle(i18n("terracotta.status.scanning.back"));
                 room.setOnAction(event -> {
-                    TerracottaState.Waiting s = TerracottaManager.setWaiting();
+                    TerracottaState.Waiting s = TerracottaApplication.setWaiting();
                     if (s != null) {
                         UI_STATE.set(s);
                     }
@@ -280,7 +281,7 @@ public class TerracottaControllerPage extends StackPane {
                 room.setTitle(i18n("terracotta.back"));
                 room.setSubtitle(i18n("terracotta.status.host_starting.back"));
                 room.setOnAction(event -> {
-                    TerracottaState.Waiting s = TerracottaManager.setWaiting();
+                    TerracottaState.Waiting s = TerracottaApplication.setWaiting();
                     if (s != null) {
                         UI_STATE.set(s);
                     }
@@ -330,7 +331,7 @@ public class TerracottaControllerPage extends StackPane {
                     back.setTitle(i18n("terracotta.back"));
                     back.setSubtitle(i18n("terracotta.status.host_ok.back"));
                     back.setOnAction(event -> {
-                        TerracottaState.Waiting s = TerracottaManager.setWaiting();
+                        TerracottaState.Waiting s = TerracottaApplication.setWaiting();
                         if (s != null) {
                             UI_STATE.set(s);
                         }
@@ -351,7 +352,7 @@ public class TerracottaControllerPage extends StackPane {
                 room.setTitle(i18n("terracotta.back"));
                 room.setSubtitle(i18n("terracotta.status.guest_starting.back"));
                 room.setOnAction(event -> {
-                    TerracottaState.Waiting s = TerracottaManager.setWaiting();
+                    TerracottaState.Waiting s = TerracottaApplication.setWaiting();
                     if (s != null) {
                         UI_STATE.set(s);
                     }
@@ -398,7 +399,7 @@ public class TerracottaControllerPage extends StackPane {
                     back.setTitle(i18n("terracotta.back"));
                     back.setSubtitle(i18n("terracotta.status.guest_ok.back"));
                     back.setOnAction(event -> {
-                        TerracottaState.Waiting s = TerracottaManager.setWaiting();
+                        TerracottaState.Waiting s = TerracottaApplication.setWaiting();
                         if (s != null) {
                             UI_STATE.set(s);
                         }
@@ -420,7 +421,7 @@ public class TerracottaControllerPage extends StackPane {
                 back.setTitle(i18n("terracotta.back"));
                 back.setSubtitle(i18n("terracotta.status.exception.back"));
                 back.setOnAction(event -> {
-                    TerracottaState.Waiting s = TerracottaManager.setWaiting();
+                    TerracottaState.Waiting s = TerracottaApplication.setWaiting();
                     if (s != null) {
                         UI_STATE.set(s);
                     }
@@ -439,27 +440,24 @@ public class TerracottaControllerPage extends StackPane {
                 exportLogInner.setOnAction(event -> {
                     exportLog.setLoading(true);
 
-                    TerracottaManager.exportLogs().thenAcceptAsync(Schedulers.io(), data -> {
-                        if (data == null || data.isEmpty()) {
-                            return;
-                        }
-
-                        Path path = Path.of("terracotta-log-" + LocalDateTime.now().format(
-                                DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss")
-                        ) + ".zip").toAbsolutePath();
-                        try (Zipper zipper = new Zipper(path)) {
-                            zipper.putTextFile(data, StandardCharsets.UTF_8, "terracotta.log");
-                            try (OutputStream os = zipper.putStream("hmcl-latest.log")) {
-                                LOG.exportLogs(os);
-                            }
-                        }
-                        FXUtils.showFileInExplorer(path);
-                    }).thenRunAsync(
-                            () -> Thread.sleep(3000)
-                    ).whenCompleteAsync(
-                            Schedulers.javafx(),
-                            (ignored, e) -> exportLog.setLoading(false)
-                    ).start();
+                    TerracottaApplication.exportLogArchive()
+                            .thenApplyAsync(path -> {
+                                try {
+                                    Thread.sleep(3000);
+                                } catch (InterruptedException e) {
+                                    Thread.currentThread().interrupt();
+                                }
+                                return path;
+                            })
+                            .whenCompleteAsync(
+                                    FXExecutors.executor(),
+                                    (path, e) -> {
+                                        if (path != null) {
+                                            FXUtils.showFileInExplorer(path);
+                                        }
+                                        exportLog.setLoading(false);
+                                    }
+                            ).start();
                 });
 
                 nodesProperty.setAll(back, exportLog);
@@ -474,12 +472,7 @@ public class TerracottaControllerPage extends StackPane {
                     retry.setLeading(SVG.RESTORE, ICON_SIZE);
                     retry.setTitle(i18n("terracotta.status.fatal.retry"));
                     retry.setSubtitle(message);
-                    retry.setOnAction(event -> {
-                        TerracottaState s = TerracottaManager.recover();
-                        if (s != null) {
-                            UI_STATE.set(s);
-                        }
-                    });
+                    retry.setOnAction(event -> TerracottaApplication.recover().start());
 
                     if (fatal.getType() == TerracottaState.Fatal.Type.NETWORK) {
                         nodesProperty.setAll(retry, getThirdPartyDownloadNodes());
@@ -547,12 +540,12 @@ public class TerracottaControllerPage extends StackPane {
         locals.setTitle(i18n("terracotta.from_local.title"));
         locals.setSubtitle(i18n("terracotta.from_local.desc"));
 
-        for (TerracottaMetadata.Link link : TerracottaMetadata.PACKAGE_LINKS) {
+        for (TerracottaApplication.PackageLink link : TerracottaApplication.getPackageLinks()) {
             LineButton item = new LineButton();
             item.setTrailingIcon(SVG.OPEN_IN_NEW);
             item.setTitle(link.description().getText(I18n.getLocale().getCandidateLocales()));
             item.setOnAction(event -> Controllers.dialog(
-                    i18n("terracotta.from_local.guide", TerracottaMetadata.PACKAGE_NAME),
+                    i18n("terracotta.from_local.guide", TerracottaApplication.getPackageName()),
                     i18n("message.info"), MessageDialogPane.MessageType.INFO,
                     () -> FXUtils.openLink(link.link())
             ));

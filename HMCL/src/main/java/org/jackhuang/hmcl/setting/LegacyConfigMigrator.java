@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.setting;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.google.gson.*;
 import org.glavo.uuid.UUIDs;
 import org.jackhuang.hmcl.Metadata;
@@ -533,7 +534,7 @@ public final class LegacyConfigMigrator {
         }
 
         if (changed) {
-            accountMetadata.getAccounts().setAll(updatedAccounts);
+            accountMetadata.setAccounts(updatedAccounts);
         }
         return changed;
     }
@@ -1009,7 +1010,7 @@ public final class LegacyConfigMigrator {
         if (gameSettingsPresets.getPresets().isEmpty()) {
             GameSettings.Preset preset = new GameSettings.Preset(gameSettingsPresets.newPresetId());
             preset.autoNameNumberProperty().setValue(1);
-            gameSettingsPresets.getPresets().add(preset);
+            gameSettingsPresets.addPreset(preset);
             launcherSettings.defaultGameSettingsPresetProperty().set(preset.idProperty().getValue());
         }
     }
@@ -1258,7 +1259,7 @@ public final class LegacyConfigMigrator {
                 }
 
                 legacyParent = LegacyGameSettingsMigrator.toPreset(legacyGameSettings, gameSettingsPresets.newPresetAutoNameNumber(), legacySettingObject);
-                gameSettingsPresets.getPresets().add(legacyParent);
+                gameSettingsPresets.addPreset(legacyParent);
             }
         }
     }
@@ -1330,7 +1331,7 @@ public final class LegacyConfigMigrator {
         setting.parentProperty().setValue(legacyGameSettings);
         if (legacyParent.defaultIsolationTypeProperty().getValue() == DefaultIsolationType.ALWAYS
                 && StringUtils.isBlank(legacyParent.runningDirectoryProperty().getValue())) {
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+            setting.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
         }
 
         try {

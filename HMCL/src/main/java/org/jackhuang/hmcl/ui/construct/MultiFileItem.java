@@ -19,6 +19,7 @@ import javafx.scene.layout.VBox;
 import javafx.scene.paint.Color;
 import javafx.scene.paint.Paint;
 import javafx.stage.FileChooser;
+import org.jackhuang.hmcl.ui.theme.ThemeColorValues;
 import org.jackhuang.hmcl.theme.ThemeColor;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.util.StringUtils;
@@ -309,7 +310,7 @@ public final class MultiFileItem<T> extends VBox {
         }
 
         public PaintOption<T> bindThemeColorBidirectional(Property<ThemeColor> property) {
-            ThemeColor.bindBidirectional(colorPicker, property);
+            ThemeColorValues.bindBidirectional(colorPicker, property);
             return this;
         }
 

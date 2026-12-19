@@ -17,11 +17,11 @@ import javafx.scene.control.*;
 import javafx.scene.input.KeyCode;
 import javafx.scene.layout.*;
 import javafx.stage.Stage;
-import org.jackhuang.hmcl.game.GameDumpGenerator;
 import org.jackhuang.hmcl.game.Log;
-import org.jackhuang.hmcl.setting.StyleSheets;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.theme.Themes;
+
+import org.jackhuang.hmcl.application.LogApplication;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.construct.SpinnerPane;
 import org.jackhuang.hmcl.util.CircularArrayList;
@@ -31,15 +31,11 @@ import org.jackhuang.hmcl.util.platform.ManagedProcess;
 import org.jackhuang.hmcl.util.platform.SystemUtils;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
 import java.util.stream.Collectors;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
 import static org.jackhuang.hmcl.util.Lang.thread;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
@@ -193,9 +189,9 @@ public final class LogWindow extends Stage {
 
         private void onExportLogs() {
             thread(() -> {
-                Path logFile = Paths.get("minecraft-exported-logs-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss")) + ".log").toAbsolutePath();
+                Path logFile;
                 try {
-                    Files.write(logFile, logs.stream().map(Log::getLog).collect(Collectors.toList()));
+                    logFile = LogApplication.exportGameLogs(logs);
                 } catch (IOException e) {
                     LOG.warning("Failed to export logs", e);
                     return;
@@ -216,11 +212,9 @@ public final class LogWindow extends Stage {
             pane.setLoading(true);
 
             thread(() -> {
-                Path dumpFile = Paths.get("minecraft-exported-jstack-dump-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss")) + ".log").toAbsolutePath();
-
                 try {
                     if (gameProcess.isRunning()) {
-                        GameDumpGenerator.writeDumpTo(gameProcess.getProcess().pid(), dumpFile);
+                        Path dumpFile = LogApplication.exportDump(gameProcess.getProcess().pid());
                         FXUtils.showFileInExplorer(dumpFile);
                     }
                 } catch (Throwable e) {
@@ -423,7 +417,7 @@ public final class LogWindow extends Stage {
                         .thenRunAsync(() -> {
                             terminateButton.setDisable(true);
                             exportDumpButton.setDisable(true);
-                        }, Schedulers.javafx());
+                        }, FXExecutors.executor());
 
                 vbox.getChildren().add(bottom);
             }

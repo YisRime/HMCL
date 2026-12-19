@@ -4,7 +4,6 @@ package org.jackhuang.hmcl.auth.offline;
 
 import com.google.gson.JsonObject;
 import com.google.gson.annotations.SerializedName;
-import javafx.scene.image.Image;
 import org.glavo.url.WebURL;
 import org.jackhuang.hmcl.auth.yggdrasil.TextureModel;
 import org.jackhuang.hmcl.download.DownloadCandidates;
@@ -21,14 +20,21 @@ import org.jetbrains.annotations.Nullable;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
-import java.io.InputStream;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Optional;
 
-public record Skin(Type type, String cslApi, TextureModel textureModel, String localSkinPath, String localCapePath) {
+/// Persisted skin selection and asynchronous loading of toolkit-independent skin and cape pixels.
+///
+/// @param type skin source, including built-in, local and remote sources
+/// @param cslApi optional CustomSkinLoader API base URL
+/// @param textureModel optional explicit model; wide is the public accessor fallback
+/// @param localSkinPath optional local skin file
+/// @param localCapePath optional local cape file
+public record Skin(Type type, @Nullable String cslApi, @Nullable TextureModel textureModel,
+                   @Nullable String localSkinPath, @Nullable String localCapePath) {
 
     public enum Type {
         DEFAULT,
@@ -67,12 +73,14 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
         }
     }
 
+    /// Returns the stored model, with the established wide-model fallback.
     @Override
     public TextureModel textureModel() {
         return textureModel == null ? TextureModel.WIDE : textureModel;
     }
 
-    public Task<LoadedSkin> load(String username) {
+    /// Loads immutable skin and cape pixels asynchronously; the default skin has no explicit result.
+    public Task<@Nullable LoadedSkin> load(String username) {
         switch (type) {
             case DEFAULT:
                 return Task.supplyAsync(() -> null);
@@ -90,12 +98,13 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
 
                 return Task.supplyAsync(() -> new LoadedSkin(
                         model,
-                        Texture.loadTexture(new Image(resource)),
+                        Texture.loadTexture(Objects.requireNonNull(Skin.class.getResourceAsStream(resource))),
                         null
                 ));
             case LOCAL_FILE:
                 return Task.supplyAsync(() -> {
-                    Texture skin = null, cape = null;
+                    @Nullable Texture skin = null;
+                    @Nullable Texture cape = null;
                     Optional<Path> skinPath = FileUtils.tryGetPath(localSkinPath);
                     Optional<Path> capePath = FileUtils.tryGetPath(localCapePath);
                     if (skinPath.isPresent()) skin = Texture.loadTexture(Files.newInputStream(skinPath.get()));
@@ -109,9 +118,9 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
                         : NetworkUtils.addHttpsIfMissing(StringUtils.removeSuffix(Objects.requireNonNullElse(cslApi, ""), "/"));
                 return Task.composeAsync(() -> new GetTask(WebURL.parse("%s/%s.json".formatted(realCslApi, username))))
                         .thenComposeAsync(json -> {
-                            SkinJson result = JsonUtils.GSON.fromJson(json, SkinJson.class);
+                            @Nullable SkinJson result = JsonUtils.GSON.fromJson(json, SkinJson.class);
 
-                            if (!result.hasSkin()) {
+                            if (result == null || !result.hasSkin()) {
                                 return Task.supplyAsync(() -> null);
                             }
 
@@ -125,20 +134,21 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
                                 return null;
                             }
 
-                            Texture skin, cape;
+                            @Nullable Texture skin;
+                            @Nullable Texture cape;
                             if (result.get(1) != null) {
-                                skin = Texture.loadTexture((InputStream) result.get(1));
+                                skin = Texture.loadTexture(new ByteArrayInputStream((byte[]) result.get(1)));
                             } else {
                                 skin = null;
                             }
 
                             if (result.get(2) != null) {
-                                cape = Texture.loadTexture((InputStream) result.get(2));
+                                cape = Texture.loadTexture(new ByteArrayInputStream((byte[]) result.get(2)));
                             } else {
                                 cape = null;
                             }
 
-                            return new LoadedSkin((TextureModel) result.get(0), skin, cape);
+                            return new LoadedSkin((@Nullable TextureModel) result.get(0), skin, cape);
                         });
             default:
                 throw new UnsupportedOperationException();
@@ -169,8 +179,8 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
         return new Skin(type, cslApi, "slim".equals(textureModel) ? TextureModel.SLIM : TextureModel.WIDE, localSkinPath, localCapePath);
     }
 
-    /// Downloads texture data as a stream owned by the consumer.
-    private static class FetchBytesTask extends FetchTask<InputStream> {
+    /// Downloads owned texture bytes without leaving open streams when another task fails or is cancelled.
+    private static class FetchBytesTask extends FetchTask<byte[]> {
 
         /// Creates a request for a single texture URL.
         public FetchBytesTask(String url) {
@@ -179,13 +189,13 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
 
         /// {@inheritDoc}
         @Override
-        protected InputStream useCachedResult(Path cachedFile) throws IOException {
-            return Files.newInputStream(cachedFile);
+        protected byte[] useCachedResult(Path cachedFile) throws IOException {
+            return Files.readAllBytes(cachedFile);
         }
 
         /// {@inheritDoc}
         @Override
-        protected Context<InputStream> getContext(@Nullable UrlResponseInfo response, boolean checkETag, @Nullable String bmclapiHash) throws IOException {
+        protected Context<byte[]> getContext(@Nullable UrlResponseInfo response, boolean checkETag, @Nullable String bmclapiHash) throws IOException {
             return new Context<>() {
                 /// Accumulates texture bytes until the response is complete.
                 private final ByteArrayOutputStream baos = new ByteArrayOutputStream();
@@ -198,18 +208,23 @@ public record Skin(Type type, String cslApi, TextureModel textureModel, String l
 
                 /// {@inheritDoc}
                 @Override
-                public InputStream finish() throws IOException {
+                public byte[] finish() throws IOException {
                     byte[] bytes = baos.toByteArray();
                     if (checkETag) {
                         repository.cacheBytes(Objects.requireNonNull(response), bytes);
                     }
-                    return new ByteArrayInputStream(bytes);
+                    return bytes;
                 }
             };
         }
     }
 
-    public record LoadedSkin(TextureModel model, Texture skin, Texture cape) {
+    /// Immutable optional texture data returned by a skin source.
+    ///
+    /// @param model optional model advertised by the source
+    /// @param skin optional skin pixels
+    /// @param cape optional cape pixels
+    public record LoadedSkin(@Nullable TextureModel model, @Nullable Texture skin, @Nullable Texture cape) {
     }
 
     private record SkinJson(String username, String skin, String cape, String elytra,

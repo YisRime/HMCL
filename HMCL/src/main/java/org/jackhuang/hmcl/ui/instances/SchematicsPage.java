@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXDialogLayout;
 import javafx.beans.binding.Bindings;
@@ -24,38 +26,31 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.text.Text;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.addon.mod.LocalMod;
-import org.jackhuang.hmcl.addon.mod.LocalModFile;
-import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
-import org.jackhuang.hmcl.game.GameComponentType;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.schematic.LitematicFile;
 import org.jackhuang.hmcl.schematic.Schematic;
 import org.jackhuang.hmcl.schematic.SchematicType;
-import org.jackhuang.hmcl.setting.DownloadProviders;
+import org.jackhuang.hmcl.application.ContentApplication;
+import org.jackhuang.hmcl.application.SchematicApplication;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.nbt.NBTEditorPage;
-import org.jackhuang.hmcl.util.FileNameSet;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.SynchronizedExceptionalLazy;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.nio.file.FileAlreadyExistsException;
-import java.nio.file.Files;
 import java.nio.file.NoSuchFileException;
 import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.locks.ReentrantLock;
-import java.util.stream.Collectors;
-import java.util.stream.Stream;
+import java.util.function.Predicate;
 
 import static org.jackhuang.hmcl.ui.FXUtils.*;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -66,26 +61,9 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
  */
 public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
 
-    private static final SynchronizedExceptionalLazy<RemoteAddon> litematicaLazy = new SynchronizedExceptionalLazy<>(() -> {
-        try {
-            return ModrinthRemoteAddonRepository.getInstance().getAddonById(DownloadProviders.getDownloadProvider(), "litematica");
-        } catch (IOException e) {
-            LOG.warning("Failed to fetch litematica", e);
-            throw e;
-        }
-    });
-    private static final SynchronizedExceptionalLazy<RemoteAddon> forgematicaLazy = new SynchronizedExceptionalLazy<>(() -> {
-        try {
-            return ModrinthRemoteAddonRepository.getInstance().getAddonById(DownloadProviders.getDownloadProvider(), "forgematica");
-        } catch (IOException e) {
-            LOG.warning("Failed to fetch forgematica", e);
-            throw e;
-        }
-    });
-
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
 
-    private @Nullable HMCLGameInstance gameInstance;
+    private @Nullable ManagedGameInstance gameInstance;
     private Path schematicsDirectory;
 
     private final ObjectProperty<DirItem> currentDirectory = new SimpleObjectProperty<>(this, "currentDirectory", null);
@@ -95,10 +73,10 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
     /// Creates a schematics list that reloads when `instanceContext` changes.
     ///
     /// @param instanceContext the parent page's instance property
-    public SchematicsPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public SchematicsPage(ObservableValue<? extends InstanceReference> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
         FXUtils.applyDragListener(this,
-                file -> currentDirectoryProperty().get() != null && Schematic.isFileSchematic(file),
+                file -> currentDirectoryProperty().get() != null && SchematicApplication.isSchematicFile(file),
                 this::addFiles
         );
 
@@ -194,7 +172,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
         }
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
+    public void loadInstance(InstanceReference instance) {
         this.gameInstance = instance.instance();
 
         if (gameInstance == null) {
@@ -224,7 +202,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
     public void downloadLitematica() {
         if (downloadTarget.get() != null && gameInstance != null) {
             var modDownloads = HMCLLocalizedDownloadListPage.ofModrinthMod(org.jackhuang.hmcl.ui.download.DownloadPage.FOR_MOD, false);
-            modDownloads.loadInstance(HMCLGameInstance.Optional.of(gameInstance));
+            modDownloads.loadInstance(InstanceReference.of(gameInstance));
             Controllers.navigate(new DownloadPage(
                     modDownloads,
                     downloadTarget.get(),
@@ -236,7 +214,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
 
     public void refresh() {
         if (schematicsDirectory == null) return;
-        HMCLGameInstance currentGameInstance = this.gameInstance;
+        ManagedGameInstance currentGameInstance = this.gameInstance;
         if (currentGameInstance == null) return;
 
         setLoading(true);
@@ -262,7 +240,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
                 }
             }
             return target;
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (!Objects.equals(currentGameInstance, this.gameInstance)) return;
             if (exception == null) {
                 navigateTo(result);
@@ -273,24 +251,8 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
         }).start();
 
         downloadTarget.set(null);
-        Task.supplyAsync(Schedulers.io(), () -> {
-            var modManager = currentGameInstance.getModManager();
-            modManager.analyze();
-            var analyzer = modManager.getComponentAnalyzer();
-            if (analyzer == null) return null;
-            var modIds = modManager.getLocalFiles().stream()
-                    .map(LocalModFile::getMod)
-                    .map(LocalMod::getId)
-                    .collect(Collectors.toSet());
-            if (modIds.contains("litematica") || modIds.contains("forgematica")) return null;
-            var gameVersionNumber = GameVersionNumber.asGameVersion(modManager.getGameVersion());
-            if (!gameVersionNumber.isAtLeast("1.12", "17w31a"))
-                return null;
-            if ((analyzer.has(GameComponentType.FORGE) || analyzer.has(GameComponentType.NEO_FORGE))
-                    && gameVersionNumber.isAtLeast("1.16.4", "20w45a"))
-                return forgematicaLazy.get();
-            return litematicaLazy.get();
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        Task.supplyAsync(Schedulers.io(), () -> ContentApplication.getSchematicModDownload(currentGameInstance))
+                .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (!Objects.equals(currentGameInstance, gameInstance)) return;
             if (exception == null) {
                 downloadTarget.set(result);
@@ -307,10 +269,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
         Path dir = currentDirectoryProperty().get().getPath();
         try {
             // Can be executed in the background, but be careful that users can call loadVersion during this time
-            Files.createDirectories(dir);
-            for (Path file : files) {
-                Files.copy(file, dir.resolve(file.getFileName()));
-            }
+            SchematicApplication.addFiles(files, dir);
             refresh();
         } catch (FileAlreadyExistsException ignored) {
         } catch (IOException e) {
@@ -335,28 +294,19 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
 
         Path parent = currentDirectoryProperty().get().getPath();
 
-        FileNameSet existingPaths;
-        try {
-            existingPaths = FileNameSet.list(parent, null);
-        } catch (Exception e) {
-            LOG.warning("Failed to list folders in " + parent, e);
-            existingPaths = new FileNameSet(false);
-        }
+        Predicate<String> existingPaths = SchematicApplication.existingNamePredicate(parent);
 
         Controllers.prompt(
                 i18n("schematics.create_directory.prompt"),
                 (result, handler) -> {
                     Path targetDir = parent.resolve(result);
 
-                    if (Files.exists(targetDir)) {
-                        handler.reject(i18n("schematics.create_directory.failed.already_exists"));
-                        return;
-                    }
-
                     try {
-                        Files.createDirectories(targetDir);
+                        SchematicApplication.createDirectory(targetDir);
                         handler.resolve();
                         refresh();
+                    } catch (FileAlreadyExistsException e) {
+                        handler.reject(i18n("schematics.create_directory.failed.already_exists"));
                     } catch (IOException e) {
                         LOG.warning("Failed to create directory: " + targetDir, e);
                         handler.reject(i18n("schematics.create_directory.failed", targetDir));
@@ -365,7 +315,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
                 "",
                 new RequiredValidator(),
                 new Validator(i18n("schematics.create_directory.failed.invalid_name"), FileUtils::isNameValid),
-                new Validator(i18n("schematics.create_directory.failed.already_exists"), existingPaths::notContains));
+                new Validator(i18n("schematics.create_directory.failed.already_exists"), name -> !existingPaths.test(name)));
     }
 
     public void onRevealSchematicsFolder() {
@@ -385,7 +335,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
         currentDirectoryProperty().set(item);
         isRootProperty().set(item.parent == null);
         setLoading(true);
-        Task.runAsync(item::load).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+        Task.runAsync(item::load).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
             if (currentDirectoryProperty().get() == item) {
                 getItems().setAll(item.children);
                 setLoading(false);
@@ -487,16 +437,13 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
                 if (this.preLoaded) return;
                 this.size = 0;
                 this.dirChildren.clear();
-                try (Stream<Path> stream = Files.list(path)) {
-                    stream.forEach(p -> {
-                        boolean b1 = Files.isDirectory(p);
-                        boolean b2 = Schematic.isFileSchematic(p);
-                        if (b1 || b2) this.size++;
-                        if (b1) {
-                            var child = new DirItem(p, this);
-                            this.dirChildren.add(child);
-                        }
-                    });
+                List<SchematicApplication.Entry> entries = SchematicApplication.listEntries(path);
+                this.size = entries.size();
+                for (SchematicApplication.Entry entry : entries) {
+                    if (entry.directory()) {
+                        var child = new DirItem(entry.path(), this);
+                        this.dirChildren.add(child);
+                    }
                 }
                 this.preLoaded = true;
             } finally {
@@ -520,15 +467,14 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
                     }
                     this.children.add(dir);
                 }
-                try (Stream<Path> stream = Files.list(path)) {
-                    stream.filter(Schematic::isFileSchematic)
-                            .forEach(p -> {
-                                try {
-                                    this.children.add(new SchematicItem(p));
-                                } catch (IOException e) {
-                                    LOG.warning("Failed to load schematic file: " + p, e);
-                                }
-                            });
+                for (SchematicApplication.Entry entry : SchematicApplication.listEntries(path)) {
+                    if (!entry.directory()) {
+                        try {
+                            this.children.add(new SchematicItem(entry.path()));
+                        } catch (IOException e) {
+                            LOG.warning("Failed to load schematic file: " + entry.path(), e);
+                        }
+                    }
                 }
 
                 this.children.sort(Comparator.naturalOrder());
@@ -554,7 +500,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
         @Override
         void onDelete() {
             try {
-                FileUtils.deleteDirectory(path);
+                SchematicApplication.deleteDirectory(path);
                 refresh();
             } catch (IOException e) {
                 LOG.warning("Failed to delete directory: " + path, e);
@@ -570,7 +516,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
 
         private SchematicItem(Path path) throws IOException {
             this.path = path;
-            this.file = Schematic.load(path);
+            this.file = SchematicApplication.load(path);
 
             if (file == null) throw new IOException("Unsupported or deleted file: " + path);
 
@@ -656,7 +602,7 @@ public final class SchematicsPage extends ListPaneBase<SchematicsPage.Item> {
         @Override
         void onDelete() {
             try {
-                Files.deleteIfExists(path);
+                SchematicApplication.deleteFile(path);
                 refresh();
             } catch (IOException e) {
                 LOG.warning("Failed to delete schematic file: " + path, e);

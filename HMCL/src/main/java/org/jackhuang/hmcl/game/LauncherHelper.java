@@ -249,11 +249,11 @@ public final class LauncherHelper {
                         CompletableFuture<Void> future = new CompletableFuture<>();
                         interaction.runInUi(() -> {
                             interaction.confirm(i18n("launch.advice.lwjgl_3_4_1"), i18n("launch.advice.lwjgl_3_4_1.title"), MessageType.QUESTION, () -> {
-                                state().getShownTips().put(LWJGL_3_4_1_TIP, true);
+                                state().setShownTip(LWJGL_3_4_1_TIP, true);
                                 enableAutoAgentForCurrentSetting();
                                 future.complete(null);
                             }, () -> {
-                                state().getShownTips().put(LWJGL_3_4_1_TIP, true);
+                                state().setShownTip(LWJGL_3_4_1_TIP, true);
                                 future.complete(null);
                             });
                         });
@@ -892,6 +892,13 @@ public final class LauncherHelper {
                 });
 
                 logBuffer = new LinkedBlockingQueue<>();
+
+                try {
+                    logWindowLatch.await();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+
                 submitLogThread = Lang.thread(new Runnable() {
                     /// Reuses a batch until the UI has consumed its contents.
                     private final ArrayList<Log> currentLogs = new ArrayList<>();
@@ -934,12 +941,6 @@ public final class LauncherHelper {
                         } while (logBuffer.drainTo(currentLogs) > 0);
                     }
                 }, "Game Log Submitter", true);
-
-                try {
-                    logWindowLatch.await();
-                } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                }
             }
         }
 
@@ -961,20 +962,20 @@ public final class LauncherHelper {
                 log = log.replace(forbiddenAccessToken, "<access token>");
 
             @Nullable Log4jLevel level = isErrorStream && !log.startsWith("[authlib-injector]") ? Log4jLevel.ERROR : null;
-            if (showLogs) {
-                if (level == null)
-                    level = Objects.requireNonNullElse(Log4jLevel.guessLevel(log), Log4jLevel.INFO);
-                logBuffer.add(new Log(log, level));
-            } else {
-                lock.lock();
-                try {
-                    logs.addLast(new Log(log, level));
-                    if (logs.size() > Log.getLogLines())
-                        logs.removeFirst();
-                } finally {
-                    lock.unlock();
-                }
+            if (showLogs && level == null)
+                level = Objects.requireNonNullElse(Log4jLevel.guessLevel(log), Log4jLevel.INFO);
+
+            Log entry = new Log(log, level);
+            lock.lock();
+            try {
+                logs.addLast(entry);
+                if (logs.size() > Log.getLogLines())
+                    logs.removeFirst();
+            } finally {
+                lock.unlock();
             }
+            if (showLogs)
+                logBuffer.add(entry);
 
             if (!lwjgl) {
                 String lowerCaseLog = log.toLowerCase(Locale.ROOT);

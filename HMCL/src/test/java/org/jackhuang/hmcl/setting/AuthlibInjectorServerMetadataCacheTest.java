@@ -6,6 +6,7 @@ import com.google.gson.JsonObject;
 import com.google.gson.JsonParser;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
+import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.junit.jupiter.api.Test;
 
@@ -68,7 +69,7 @@ public final class AuthlibInjectorServerMetadataCacheTest {
         cache.store(source);
 
         JsonObject serialized = JsonParser.parseString(
-                LauncherSettings.SETTINGS_GSON.toJson(cache, AuthlibInjectorServerMetadataCache.class))
+                JsonUtils.GSON.toJson(cache, AuthlibInjectorServerMetadataCache.class))
                 .getAsJsonObject();
         JsonObject serializedServer = serialized.getAsJsonArray("servers").get(0).getAsJsonObject();
 
@@ -79,7 +80,7 @@ public final class AuthlibInjectorServerMetadataCacheTest {
         assertEquals(123L, serializedServer.get("metadataTimestamp").getAsLong());
 
         AuthlibInjectorServerMetadataCache deserialized = Objects.requireNonNull(
-                LauncherSettings.SETTINGS_GSON.fromJson(serialized, AuthlibInjectorServerMetadataCache.class));
+                JsonUtils.GSON.fromJson(serialized, AuthlibInjectorServerMetadataCache.class));
         AuthlibInjectorServer restored = new AuthlibInjectorServer(SERVER_URL);
         deserialized.restore(restored);
 
@@ -90,7 +91,7 @@ public final class AuthlibInjectorServerMetadataCacheTest {
     @Test
     public void keepsFreshServerMetadataWhenInitializingNewServer() {
         AuthlibInjectorServerMetadataCache cache = new AuthlibInjectorServerMetadataCache();
-        cache.getServers().add(new AuthlibInjectorServerMetadataCache.Entry(SERVER_URL, METADATA_RESPONSE, 123L));
+        cache.putEntry(new AuthlibInjectorServerMetadataCache.Entry(SERVER_URL, METADATA_RESPONSE, 123L));
         AuthlibInjectorServer server = new AuthlibInjectorServer(SERVER_URL);
         server.restoreMetadataCache(UPDATED_METADATA_RESPONSE, 456L);
 
@@ -108,7 +109,7 @@ public final class AuthlibInjectorServerMetadataCacheTest {
     @Test
     public void dropsMalformedMetadataEntry() {
         AuthlibInjectorServerMetadataCache cache = new AuthlibInjectorServerMetadataCache();
-        cache.getServers().add(new AuthlibInjectorServerMetadataCache.Entry(SERVER_URL, "{", 123L));
+        cache.putEntry(new AuthlibInjectorServerMetadataCache.Entry(SERVER_URL, "{", 123L));
 
         cache.restore(new AuthlibInjectorServer(SERVER_URL));
 

@@ -8,8 +8,10 @@ import com.jfoenix.controls.JFXTextField;
 import javafx.scene.control.Label;
 import javafx.scene.layout.*;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
-import org.jackhuang.hmcl.setting.SettingsManager;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.AccountApplication;
+import org.jackhuang.hmcl.application.SettingsApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -21,7 +23,7 @@ import org.jackhuang.hmcl.util.Lang;
 import javax.net.ssl.SSLException;
 import java.io.IOException;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.getAuthlibInjectorServers;
+import static org.jackhuang.hmcl.application.SettingsApplication.addAuthlibInjectorServer;
 import static org.jackhuang.hmcl.ui.FXUtils.onEscPressed;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -195,8 +197,8 @@ public final class AddAuthlibInjectorServerPane extends TransitionPane implement
         addServerPane.setDisable(true);
 
         Task.runAsync(() -> {
-            serverBeingAdded = AuthlibInjectorServer.locateServer(url);
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+            serverBeingAdded = AccountApplication.locateAuthlibInjectorServer(url);
+        }).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
             addServerPane.setDisable(false);
             nextPane.hideSpinner();
 
@@ -221,9 +223,9 @@ public final class AddAuthlibInjectorServerPane extends TransitionPane implement
     }
 
     private void onAddFinish() {
-        if (SettingsManager.isAuthlibInjectorServersReadOnly()) {
+        if (SettingsApplication.isAuthlibInjectorServersReadOnly()) {
             Controllers.confirmBackupAndOverwrite(i18n("account.injector.server.storage.read_only"), () -> {
-                SettingsManager.forceOverwriteAuthlibInjectorServers();
+                SettingsApplication.forceOverwriteAuthlibInjectorServers();
                 addServerAndClose();
             });
             return;
@@ -234,9 +236,7 @@ public final class AddAuthlibInjectorServerPane extends TransitionPane implement
 
     /// Adds the resolved authlib-injector server and closes the dialog.
     private void addServerAndClose() {
-        if (!getAuthlibInjectorServers().contains(serverBeingAdded)) {
-            getAuthlibInjectorServers().add(serverBeingAdded);
-        }
+        addAuthlibInjectorServer(serverBeingAdded);
         fireEvent(new DialogCloseEvent());
     }
 

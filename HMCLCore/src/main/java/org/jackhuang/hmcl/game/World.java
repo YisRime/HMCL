@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.game;
 
-import javafx.scene.image.Image;
+import org.jackhuang.hmcl.image.ImageLoader;
 import org.glavo.nbt.io.NBTCodec;
 import org.glavo.nbt.tag.*;
 import org.jackhuang.hmcl.util.io.*;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
+import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -24,11 +26,13 @@ import java.util.zip.GZIPOutputStream;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
+/// Loads and edits Minecraft world data, retaining encoded icons independently of a display toolkit.
 public final class World {
 
     private final Path file;
     private String fileName;
-    private Image icon;
+    /// Encoded icon contents retained after archive filesystems are closed, or `null` when absent.
+    private final byte @Nullable @Unmodifiable [] icon;
 
     private CompoundTag levelData;
     private CompoundTag dataTag;
@@ -41,6 +45,7 @@ public final class World {
     private CompoundTag playerData; // Use for both reading/modification and writing back to the file
     private Path playerDataPath;
 
+    /// Reads world metadata and encoded icon bytes from a directory or an archive.
     public World(Path file) throws IOException {
         this.file = file;
 
@@ -56,16 +61,7 @@ public final class World {
             this.levelDataPath = levelDatPath;
             loadAndCheckWorldData();
 
-            Path iconFile = this.file.resolve("icon.png");
-            if (Files.isRegularFile(iconFile)) {
-                try (InputStream inputStream = Files.newInputStream(iconFile)) {
-                    icon = new Image(inputStream, 64, 64, true, false);
-                    if (icon.isError())
-                        throw icon.getException();
-                } catch (Exception e) {
-                    LOG.warning("Failed to load world icon", e);
-                }
-            }
+            this.icon = readIcon(this.file.resolve("icon.png"));
         } else if (Files.isRegularFile(file))
             try (FileSystem fs = CompressingUtils.readonly(this.file).build()) {
                 Path root;
@@ -93,16 +89,7 @@ public final class World {
                 }
                 loadAndCheckLevelData(levelDat);
 
-                Path iconFile = root.resolve("icon.png");
-                if (Files.isRegularFile(iconFile)) {
-                    try (InputStream inputStream = Files.newInputStream(iconFile)) {
-                        icon = new Image(inputStream, 64, 64, true, false);
-                        if (icon.isError())
-                            throw icon.getException();
-                    } catch (Exception e) {
-                        LOG.warning("Failed to load world icon", e);
-                    }
-                }
+                this.icon = readIcon(root.resolve("icon.png"));
             }
         else
             throw new IOException("Path " + file + " cannot be recognized as a Minecraft world");
@@ -201,8 +188,32 @@ public final class World {
         return false;
     }
 
-    public Image getIcon() {
-        return icon;
+    /// Captures icon bytes before the containing archive filesystem is closed.
+    private static byte @Nullable @Unmodifiable [] readIcon(Path iconFile) {
+        if (Files.isRegularFile(iconFile)) {
+            try {
+                return Files.readAllBytes(iconFile);
+            } catch (IOException exception) {
+                LOG.warning("Failed to load world icon", exception);
+            }
+        }
+        return null;
+    }
+
+    /// Decodes the retained icon using a caller-owned decoder, or returns `null` if absent or invalid.
+    ///
+    /// The decoder receives the original 64-pixel sizing and nearest-neighbor scaling request.
+    /// Callers choose their image implementation, cache ownership and execution thread.
+    public <I> @Nullable I loadIcon(ImageLoader<I> loader) {
+        byte @Nullable @Unmodifiable [] contents = icon;
+        if (contents == null)
+            return null;
+        try (InputStream input = new ByteArrayInputStream(contents)) {
+            return loader.load(input, "icon.png", 64, 64, true, false);
+        } catch (Exception exception) {
+            LOG.warning("Failed to load world icon", exception);
+            return null;
+        }
     }
 
     public boolean isLocked() {

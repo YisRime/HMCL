@@ -45,24 +45,25 @@ import javafx.stage.*;
 import javafx.util.Duration;
 import javafx.util.StringConverter;
 import org.jackhuang.hmcl.download.DownloadCandidates;
-import org.jackhuang.hmcl.image.ImageLoaders;
-import org.jackhuang.hmcl.setting.StyleSheets;
+import org.jackhuang.hmcl.image.ImageFormats;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
+
 import org.jackhuang.hmcl.task.CacheFileTask;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.animation.Motion;
 import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.IconedMenuItem;
 import org.jackhuang.hmcl.ui.construct.MenuSeparator;
 import org.jackhuang.hmcl.ui.construct.PopupMenu;
-import org.jackhuang.hmcl.util.FXThread;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.ResourceNotFoundError;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.NetworkUtils;
-import org.jackhuang.hmcl.util.javafx.SafeStringConverter;
-import org.jackhuang.hmcl.util.javafx.Subscription;
+import org.jackhuang.hmcl.ui.binding.SafeStringConverter;
+import org.jackhuang.hmcl.ui.binding.FXSubscription;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.platform.SystemUtils;
@@ -219,9 +220,8 @@ public final class FXUtils {
 
     public static final String DEFAULT_MONOSPACE_FONT = SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS ? "Consolas" : "Monospace";
 
-    public static final List<String> IMAGE_EXTENSIONS = List.of(
-            "png", "jpg", "jpeg", "bmp", "gif", "webp", "svg", "apng"
-    );
+    /// Accepted image extensions shared with neutral asset-file operations.
+    public static final @org.jetbrains.annotations.Unmodifiable List<String> IMAGE_EXTENSIONS = ImageFormats.EXTENSIONS;
 
     private static final Map<String, Image> builtinImageCache = new ConcurrentHashMap<>();
 
@@ -803,7 +803,7 @@ public final class FXUtils {
         property.addListener(binding);
     }
 
-    public static List<Subscription> bindAllEnabled(BooleanProperty allEnabled, BooleanProperty... children) {
+    public static List<FXSubscription> bindAllEnabled(BooleanProperty allEnabled, BooleanProperty... children) {
         int itemCount = children.length;
         int childSelectedCount = 0;
         for (BooleanProperty child : children) {
@@ -816,14 +816,14 @@ public final class FXUtils {
         class AllListener {
             private int childSelectedCount;
             private boolean updating = false;
-            private final List<Subscription> subscriptions = new ArrayList<>(children.length + 1);
+            private final List<FXSubscription> subscriptions = new ArrayList<>(children.length + 1);
 
             public AllListener(int childSelectedCount) {
                 this.childSelectedCount = childSelectedCount;
             }
 
             {
-                subscriptions.add(Subscription.subscribe(allEnabled, () -> {
+                subscriptions.add(FXSubscription.subscribe(allEnabled, () -> {
                     if (updating) return;
                     updating = true;
                     try {
@@ -837,7 +837,7 @@ public final class FXUtils {
                     }
                 }));
                 for (var child : children) {
-                    subscriptions.add(Subscription.subscribe(child, () -> {
+                    subscriptions.add(FXSubscription.subscribe(child, () -> {
                         if (updating) return;
                         updating = true;
                         try {
@@ -882,7 +882,7 @@ public final class FXUtils {
      *
      * @param url the url of image. The image resource should be a file within the jar.
      * @return the image resource within the jar.
-     * @see org.jackhuang.hmcl.util.CrashReporter
+     * @see org.jackhuang.hmcl.ui.CrashReporter
      * @see ResourceNotFoundError
      */
     public static Image newBuiltinImage(String url) {
@@ -906,7 +906,7 @@ public final class FXUtils {
      *                        algorithm or a faster one when scaling this image to fit within
      *                        the specified bounding box
      * @return the image resource within the jar.
-     * @see org.jackhuang.hmcl.util.CrashReporter
+     * @see org.jackhuang.hmcl.ui.CrashReporter
      * @see ResourceNotFoundError
      */
     public static Image newBuiltinImage(String url, double requestedWidth, double requestedHeight, boolean preserveRatio, boolean smooth) {
@@ -935,7 +935,7 @@ public final class FXUtils {
     public static ObservableValue<Image> newRemoteImage(String url, int requestedWidth, int requestedHeight, boolean preserveRatio, boolean smooth) {
         var image = new SimpleObjectProperty<Image>();
         getRemoteImageTask(url, requestedWidth, requestedHeight, preserveRatio, smooth)
-                .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                     if (exception == null) {
                         image.set(result);
                     } else {

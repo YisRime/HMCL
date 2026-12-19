@@ -12,7 +12,7 @@ import javafx.scene.control.TextInputControl;
 import java.util.function.Consumer;
 import java.util.function.Predicate;
 
-import org.jackhuang.hmcl.util.javafx.SafeStringConverter;
+import org.jackhuang.hmcl.ui.binding.SafeStringConverter;
 
 public final class Validator extends ValidatorBase {
 

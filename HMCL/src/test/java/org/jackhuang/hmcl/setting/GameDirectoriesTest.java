@@ -2,18 +2,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.setting;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.google.common.jimfs.Configuration;
 import com.google.common.jimfs.Jimfs;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.JsonParser;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.ReadOnlyObjectProperty;
-import javafx.collections.ObservableList;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.game.GameInstanceID;
+import org.jackhuang.hmcl.game.GameInstanceIcon;
 import org.jackhuang.hmcl.game.GameInstanceManifest;
 import org.jackhuang.hmcl.game.GameRepositoryDraft;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.game.HMCLGameInstance;
 import org.jackhuang.hmcl.game.HMCLGameRepository;
 import org.jackhuang.hmcl.util.FileSaver;
@@ -21,8 +21,12 @@ import org.jackhuang.hmcl.util.PortablePath;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.i18n.LocalizedText;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 import org.junit.jupiter.api.Disabled;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -211,15 +215,15 @@ public final class GameDirectoriesTest {
                 LocalizedText.plain("Added"),
                 PortablePath.of("local/Added"));
         GameDirectories userDirectories = new GameDirectories();
-        userDirectories.getGameDirectories().add(userGameDirectory);
+        userDirectories.addGameDirectory(userGameDirectory);
         userDirectories.setUserFile(true);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(localGameDirectory);
+        localDirectories.addGameDirectory(localGameDirectory);
         localDirectories.setUserFile(false);
 
         try (GameDirectoryEnvironment ignored = new GameDirectoryEnvironment(localDirectories, userDirectories)) {
             GameDirectoryManager.init();
-            ObservableList<GameDirectory> gameDirectories = GameDirectoryManager.getGameDirectories();
+            @Unmodifiable List<GameDirectory> gameDirectories = GameDirectoryManager.getGameDirectories();
 
             assertEquals(List.of(localGameDirectory), gameDirectories);
             assertThrows(UnsupportedOperationException.class, () -> gameDirectories.add(addedGameDirectory));
@@ -254,7 +258,7 @@ public final class GameDirectoriesTest {
         GameDirectories userDirectories = new GameDirectories();
         userDirectories.setUserFile(true);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         localDirectories.setUserFile(false);
 
         try (GameDirectoryEnvironment ignored = new GameDirectoryEnvironment(localDirectories, userDirectories)) {
@@ -292,7 +296,7 @@ public final class GameDirectoriesTest {
         GameDirectories userDirectories = new GameDirectories();
         userDirectories.setUserFile(true);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         localDirectories.setUserFile(false);
 
         try (GameDirectoryEnvironment environment = new GameDirectoryEnvironment(localDirectories, userDirectories)) {
@@ -316,7 +320,7 @@ public final class GameDirectoriesTest {
         GameDirectories targetUserDirectories = new GameDirectories();
         targetUserDirectories.setUserFile(true);
         GameDirectories targetLocalDirectories = new GameDirectories();
-        targetLocalDirectories.getGameDirectories().add(targetGameDirectory);
+        targetLocalDirectories.addGameDirectory(targetGameDirectory);
         targetLocalDirectories.setUserFile(false);
 
         try (GameDirectoryEnvironment environment = new GameDirectoryEnvironment(targetLocalDirectories, targetUserDirectories)) {
@@ -411,18 +415,68 @@ public final class GameDirectoriesTest {
                 GameDirectoryID.generate(),
                 LocalizedText.plain("Local"),
                 PortablePath.of("local/Dev"));
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
 
         try (GameDirectoryEnvironment ignored = new GameDirectoryEnvironment(localDirectories, userDirectories)) {
             GameDirectoryManager.init();
 
-            HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
+            HMCLGameRepository repository = (HMCLGameRepository) GameDirectoryManager.getSelectedRepository();
             assertSame(gameDirectory, repository.getGameDirectory());
             assertEquals(gameDirectory.getPath().toPath(), repository.getBaseDirectory());
 
             PortablePath newPath = PortablePath.of("local/Renamed");
             gameDirectory.setPath(newPath);
             assertEquals(newPath.toPath(), repository.getBaseDirectory());
+        }
+    }
+
+    /// Tests that icon settings and custom files publish neutral source changes without image decoding.
+    @Test
+    public void instanceIconStateTracksSettingsAndCustomFile(@TempDir Path tempDirectory) throws Exception {
+        GameDirectory gameDirectory = new GameDirectory(
+                GameDirectoryID.generate(),
+                LocalizedText.plain("Icons"),
+                PortablePath.of(tempDirectory.toString()));
+        GameDirectories localDirectories = new GameDirectories();
+        localDirectories.addGameDirectory(gameDirectory);
+        GameDirectories userDirectories = new GameDirectories();
+
+        try (GameDirectoryEnvironment ignored = new GameDirectoryEnvironment(localDirectories, userDirectories)) {
+            HMCLGameRepository repository = new HMCLGameRepository(gameDirectory);
+            GameInstanceID id = new GameInstanceID("1.20.1");
+            try (GameRepositoryDraft draft = repository.openDraft()) {
+                draft.put(new GameInstanceManifest(id));
+                draft.commit();
+            }
+
+            HMCLGameInstance instance = repository.getInstance(id);
+            State<GameInstanceIcon> iconState = instance.iconState();
+            List<GameInstanceIcon> changes = new ArrayList<>();
+            try (Subscription subscription = iconState.subscribe((previous, current) -> changes.add(current))) {
+                GameInstanceIcon initial = iconState.get();
+                assertNull(initial.file());
+                assertEquals(GameInstanceIconType.COMMAND, initial.fallback());
+
+                Path source = tempDirectory.resolve("custom.png");
+                Files.write(source, new byte[]{1, 2, 3});
+                instance.setIconFile(source);
+                GameInstanceIcon custom = iconState.get();
+                assertEquals(repository.getLayout().getInstanceRoot(id).resolve("icon.png"), custom.file());
+                assertTrue(custom.revision() > initial.revision());
+
+                GameSettings.Instance instanceSettings = Objects.requireNonNull(instance.getSettingsOrCreate());
+                instanceSettings.iconProperty().setValue(GameInstanceIconType.FORGE);
+                GameInstanceIcon selected = iconState.get();
+                assertNull(selected.file());
+                assertEquals(GameInstanceIconType.FORGE, selected.fallback());
+
+                instanceSettings.iconProperty().setValue(GameInstanceIconType.DEFAULT);
+                assertEquals(custom.file(), iconState.get().file());
+                instance.deleteIconFile();
+                assertNull(iconState.get().file());
+                assertEquals(5, changes.size());
+            }
+            FileSaver.waitForAllSaves();
         }
     }
 
@@ -435,14 +489,14 @@ public final class GameDirectoriesTest {
         GameSettings.Preset defaultPreset = new GameSettings.Preset(defaultPresetId);
         defaultPreset.defaultIsolationTypeProperty().setValue(DefaultIsolationType.ALWAYS);
         GameSettingsPresets presets = new GameSettingsPresets();
-        presets.getPresets().setAll(defaultPreset);
+        presets.setPresets(List.of(defaultPreset));
 
         GameDirectory gameDirectory = new GameDirectory(
                 GameDirectoryID.generate(),
                 LocalizedText.plain("Dev"),
                 PortablePath.of(tempDirectory.toString()));
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -494,7 +548,7 @@ public final class GameDirectoriesTest {
         GameSettings.Preset defaultPreset = new GameSettings.Preset(defaultPresetId);
         GameSettings.Preset legacyPreset = new GameSettings.Preset(legacyPresetId);
         GameSettingsPresets presets = new GameSettingsPresets();
-        presets.getPresets().setAll(defaultPreset, legacyPreset);
+        presets.setPresets(List.of(defaultPreset, legacyPreset));
 
         GameDirectory gameDirectory = new GameDirectory(
                 GameDirectoryID.generate(),
@@ -502,7 +556,7 @@ public final class GameDirectoriesTest {
                 PortablePath.of("local/Dev"),
                 legacyPresetId);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -523,9 +577,9 @@ public final class GameDirectoriesTest {
         GameSettingsPresetID legacyPresetId =
                 GameSettingsPresetID.parse("game-settings-preset:123e4567-e89b-12d3-a456-426614174001");
         GameSettingsPresets presets = new GameSettingsPresets();
-        presets.getPresets().setAll(
+        presets.setPresets(List.of(
                 new GameSettings.Preset(defaultPresetId),
-                new GameSettings.Preset(legacyPresetId));
+                new GameSettings.Preset(legacyPresetId)));
 
         GameDirectory gameDirectory = new GameDirectory(
                 GameDirectoryID.generate(),
@@ -533,7 +587,7 @@ public final class GameDirectoriesTest {
                 PortablePath.of(tempDirectory.toString()),
                 legacyPresetId);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -564,9 +618,9 @@ public final class GameDirectoriesTest {
         GameSettingsPresetID legacyPresetId =
                 GameSettingsPresetID.parse("game-settings-preset:123e4567-e89b-12d3-a456-426614174001");
         GameSettingsPresets presets = new GameSettingsPresets();
-        presets.getPresets().setAll(
+        presets.setPresets(List.of(
                 new GameSettings.Preset(defaultPresetId),
-                new GameSettings.Preset(legacyPresetId));
+                new GameSettings.Preset(legacyPresetId)));
 
         GameDirectory gameDirectory = new GameDirectory(
                 GameDirectoryID.generate(),
@@ -574,7 +628,7 @@ public final class GameDirectoriesTest {
                 PortablePath.of(tempDirectory.toString()),
                 legacyPresetId);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -610,9 +664,9 @@ public final class GameDirectoriesTest {
         GameSettings.Preset legacyPreset = new GameSettings.Preset(legacyPresetId);
         legacyPreset.defaultIsolationTypeProperty().setValue(DefaultIsolationType.ALWAYS);
         GameSettingsPresets presets = new GameSettingsPresets();
-        presets.getPresets().setAll(
+        presets.setPresets(List.of(
                 new GameSettings.Preset(defaultPresetId),
-                legacyPreset);
+                legacyPreset));
 
         GameDirectory gameDirectory = new GameDirectory(
                 GameDirectoryID.generate(),
@@ -620,7 +674,7 @@ public final class GameDirectoriesTest {
                 PortablePath.of(tempDirectory.toString()),
                 legacyPresetId);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -650,7 +704,7 @@ public final class GameDirectoriesTest {
         GameSettings.Preset legacyPreset = new GameSettings.Preset(legacyPresetId);
         legacyPreset.defaultIsolationTypeProperty().setValue(DefaultIsolationType.ALWAYS);
         GameSettingsPresets presets = new GameSettingsPresets();
-        presets.getPresets().setAll(defaultPreset, legacyPreset);
+        presets.setPresets(List.of(defaultPreset, legacyPreset));
 
         GameDirectory gameDirectory = new GameDirectory(
                 GameDirectoryID.generate(),
@@ -658,7 +712,7 @@ public final class GameDirectoriesTest {
                 PortablePath.of(tempDirectory.toString()),
                 legacyPresetId);
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -680,7 +734,7 @@ public final class GameDirectoriesTest {
                 LocalizedText.plain("Dev"),
                 PortablePath.of(tempDirectory.toString()));
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -720,7 +774,7 @@ public final class GameDirectoriesTest {
                 LocalizedText.plain("Dev"),
                 PortablePath.of(tempDirectory.toString()));
         GameDirectories localDirectories = new GameDirectories();
-        localDirectories.getGameDirectories().add(gameDirectory);
+        localDirectories.addGameDirectory(gameDirectory);
         GameDirectories userDirectories = new GameDirectories();
 
         try (GameDirectoryEnvironment ignored =
@@ -732,10 +786,9 @@ public final class GameDirectoriesTest {
             repository.saveAsync(firstManifest).run();
             repository.saveAsync(new GameInstanceManifest(secondId)).run();
 
-            ReadOnlyObjectProperty<@Nullable HMCLGameInstance> selectedInstance =
-                    repository.selectedInstanceProperty();
-            List<HMCLGameInstance> observedSelections = new ArrayList<>();
-            selectedInstance.addListener((observable, oldValue, newValue) -> {
+            State<@Nullable ManagedGameInstance> selectedInstance = repository.selectedInstanceState();
+            List<ManagedGameInstance> observedSelections = new ArrayList<>();
+            Subscription subscription = selectedInstance.subscribe((oldValue, newValue) -> {
                 if (newValue != null) {
                     observedSelections.add(newValue);
                 }
@@ -765,6 +818,7 @@ public final class GameDirectoriesTest {
                     Objects.requireNonNull(repository.getSelectedInstance()));
             assertSame(repository.getInstance(fallbackInstance.getId()), fallbackInstance);
             assertEquals(fallbackInstance.getId(), settings().getSelectedInstance(gameDirectory.getId()));
+            subscription.close();
         }
     }
 
@@ -792,13 +846,13 @@ public final class GameDirectoriesTest {
         private final Field initializedField;
 
         /// The reflected GameDirectoryManager selected game directory property.
-        private final ObjectProperty<GameDirectory> selectedGameDirectory;
+        private final MutableState<@Nullable GameDirectory> selectedGameDirectory;
 
         /// The reflected GameDirectoryManager selected repository property.
-        private final ObjectProperty<HMCLGameRepository> selectedRepository;
+        private final MutableState<@Nullable HMCLGameRepository> selectedRepository;
 
         /// The merged game directory list used by GameDirectoryManager.
-        private final ObservableList<GameDirectory> mergedGameDirectories;
+        private final MutableState<@Unmodifiable List<GameDirectory>> mergedGameDirectories;
 
         /// The repositories mapped by GameDirectoryManager.
         private final Map<GameDirectory, HMCLGameRepository> repositories;
@@ -825,16 +879,16 @@ public final class GameDirectoriesTest {
         private final boolean previousInitialized;
 
         /// The previous selected game directory.
-        private final GameDirectory previousSelectedGameDirectory;
+        private final @Nullable GameDirectory previousSelectedGameDirectory;
 
         /// The previous selected repository.
-        private final HMCLGameRepository previousSelectedRepository;
+        private final @Nullable HMCLGameRepository previousSelectedRepository;
 
         /// The previous merged game directories.
-        private final List<GameDirectory> previousMergedGameDirectories;
+        private final @Unmodifiable List<GameDirectory> previousMergedGameDirectories;
 
         /// The previous repository map entries.
-        private final Map<GameDirectory, HMCLGameRepository> previousRepositories;
+        private final @Unmodifiable Map<GameDirectory, HMCLGameRepository> previousRepositories;
 
         /// Replaces game-directory-related static state with the given stores and an empty preset store.
         private GameDirectoryEnvironment(GameDirectories localDirectories, GameDirectories userDirectories)
@@ -880,22 +934,22 @@ public final class GameDirectoriesTest {
             previousInitialized = initializedField.getBoolean(null);
 
             @SuppressWarnings("unchecked")
-            ObjectProperty<GameDirectory> selectedGameDirectory =
-                    (ObjectProperty<GameDirectory>) selectedGameDirectoryField.get(null);
+            MutableState<@Nullable GameDirectory> selectedGameDirectory =
+                    (MutableState<@Nullable GameDirectory>) selectedGameDirectoryField.get(null);
             this.selectedGameDirectory = selectedGameDirectory;
             previousSelectedGameDirectory = selectedGameDirectory.get();
 
             @SuppressWarnings("unchecked")
-            ObjectProperty<HMCLGameRepository> selectedRepository =
-                    (ObjectProperty<HMCLGameRepository>) selectedRepositoryField.get(null);
+            MutableState<@Nullable HMCLGameRepository> selectedRepository =
+                    (MutableState<@Nullable HMCLGameRepository>) selectedRepositoryField.get(null);
             this.selectedRepository = selectedRepository;
             previousSelectedRepository = selectedRepository.get();
 
             @SuppressWarnings("unchecked")
-            ObservableList<GameDirectory> mergedGameDirectories =
-                    (ObservableList<GameDirectory>) mergedGameDirectoriesField.get(null);
+            MutableState<@Unmodifiable List<GameDirectory>> mergedGameDirectories =
+                    (MutableState<@Unmodifiable List<GameDirectory>>) mergedGameDirectoriesField.get(null);
             this.mergedGameDirectories = mergedGameDirectories;
-            previousMergedGameDirectories = List.copyOf(mergedGameDirectories);
+            previousMergedGameDirectories = mergedGameDirectories.get();
 
             @SuppressWarnings("unchecked")
             Map<GameDirectory, HMCLGameRepository> repositories =
@@ -910,7 +964,7 @@ public final class GameDirectoriesTest {
             localGameDirectoriesAccessField.set(null, SettingFileAccess.READ_WRITE);
             userGameDirectoriesAccessField.set(null, SettingFileAccess.READ_WRITE);
             initializedField.setBoolean(null, false);
-            mergedGameDirectories.clear();
+            mergedGameDirectories.set(List.of());
             repositories.clear();
             selectedRepository.set(null);
         }
@@ -928,11 +982,10 @@ public final class GameDirectoriesTest {
         /// Restores the previous static state.
         @Override
         public void close() throws ReflectiveOperationException {
-            if (previousSelectedGameDirectory != null) {
-                selectedGameDirectory.set(previousSelectedGameDirectory);
-            }
+            initializedField.setBoolean(null, false);
+            selectedGameDirectory.set(previousSelectedGameDirectory);
             selectedRepository.set(previousSelectedRepository);
-            mergedGameDirectories.setAll(previousMergedGameDirectories);
+            mergedGameDirectories.set(previousMergedGameDirectories);
             repositories.clear();
             repositories.putAll(previousRepositories);
             localGameDirectoriesField.set(null, previousLocalGameDirectories);
@@ -996,7 +1049,8 @@ public final class GameDirectoriesTest {
                     "game directories",
                     GameDirectories.class,
                     GameDirectories.CURRENT_SCHEMA,
-                    GameDirectories::new);
+                    GameDirectories::new,
+                    JsonUtils.GSON);
 
             JsonSettingFile.LoadResult<GameDirectories> result = file.load(null);
 
@@ -1021,7 +1075,8 @@ public final class GameDirectoriesTest {
                     "game directories",
                     GameDirectories.class,
                     GameDirectories.CURRENT_SCHEMA,
-                    GameDirectories::new);
+                    GameDirectories::new,
+                    JsonUtils.GSON);
 
             JsonSettingFile.LoadResult<GameDirectories> result = file.load(null);
 

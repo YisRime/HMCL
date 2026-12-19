@@ -12,29 +12,27 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.control.ToggleGroup;
 import javafx.scene.layout.*;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import org.jackhuang.hmcl.setting.DownloadSource;
 import org.jackhuang.hmcl.setting.EnumCommonDirectory;
 import org.jackhuang.hmcl.setting.ProxyType;
 import org.jackhuang.hmcl.task.FetchTask;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.task.Task;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.ScrollUtils;
 import org.jackhuang.hmcl.ui.WeakListenerHolder;
 import org.jackhuang.hmcl.ui.construct.*;
-import org.jackhuang.hmcl.util.FXThread;
+import org.jackhuang.hmcl.ui.FXThread;
 import org.jackhuang.hmcl.util.Holder;
 import org.jackhuang.hmcl.util.i18n.I18n;
-import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.javafx.SafeStringConverter;
+import org.jackhuang.hmcl.ui.binding.SafeStringConverter;
 
-import java.nio.file.Path;
 import java.util.Arrays;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public class DownloadSettingsPage extends StackPane {
@@ -343,8 +341,7 @@ public class DownloadSettingsPage extends StackPane {
     /// Clears the common cache asynchronously and restores the button when the task finishes.
     private void clearCacheDirectory(JFXButton cleanButton) {
         if (cleaningCache) return;
-        String commonDirectory = settings().getResolvedCommonDirectory();
-        if (commonDirectory != null) {
+        if (settings().getResolvedCommonDirectory() != null) {
             cleaningCache = true;
             cleanButton.setMinWidth(cleanButton.getWidth());
             var txt = cleanButton.getText();
@@ -352,14 +349,14 @@ public class DownloadSettingsPage extends StackPane {
             var spinner = new JFXSpinner();
             spinner.setRadius(8);
             cleanButton.setGraphic(spinner);
-            Task.runAsync(Schedulers.io(), () -> FileUtils.cleanDirectoryQuietly(Path.of(commonDirectory, "cache")))
+            SettingsApplication.clearCacheDirectory()
                     .setName("Clear Cache Directory")
-                    .setSignificance(Task.Significance.MAJOR)
-                    .whenCompleteAsync(Schedulers.javafx(), (ignored, failure) -> {
+                    .setSignificance(org.jackhuang.hmcl.task.Task.Significance.MAJOR)
+                    .whenCompleteAsync(FXExecutors.executor(), (ignored, failure) -> {
                         cleanButton.setGraphic(null);
                         cleanButton.setText(txt);
                         cleaningCache = false;
-                    }).setSignificance(Task.Significance.MINOR)
+                    }).setSignificance(org.jackhuang.hmcl.task.Task.Significance.MINOR)
                     .start();
         }
     }

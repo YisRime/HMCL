@@ -15,26 +15,23 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.modpack.ModAdviser;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ModpackApplication;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.construct.NoneMultipleSelectionModel;
 import org.jackhuang.hmcl.ui.construct.SpinnerPane;
 import org.jackhuang.hmcl.ui.wizard.WizardController;
 import org.jackhuang.hmcl.ui.wizard.WizardPage;
-import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.SettingsMap;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
@@ -57,15 +54,13 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 public final class ModpackFileSelectionPage extends BorderPane implements WizardPage {
     public static final SettingsMap.Key<Path> MODPACK_FILE = new SettingsMap.Key<>("modpack.file");
     private final WizardController controller;
-    private final HMCLGameInstance gameInstance;
-    private final ModAdviser adviser;
+    private final ManagedGameInstance gameInstance;
     private @Nullable ModpackFileTreeItem rootNode;
 
     /// Creates a file-selection page and starts loading the instance's exportable files.
-    public ModpackFileSelectionPage(WizardController controller, HMCLGameInstance gameInstance, ModAdviser adviser) {
+    public ModpackFileSelectionPage(WizardController controller, ManagedGameInstance gameInstance) {
         this.controller = controller;
         this.gameInstance = gameInstance;
-        this.adviser = adviser;
 
         JFXTreeView<String> treeView = new JFXTreeView<>();
         treeView.setCellFactory(__ -> new ModpackFileTreeCell());
@@ -104,11 +99,11 @@ public final class ModpackFileSelectionPage extends BorderPane implements Wizard
         spinnerPane.setLoading(true);
         btnNext.setDisable(true);
         CompletableFuture
-                .supplyAsync(() -> getTreeItem(gameInstance.getRunDirectory(), "minecraft", 0), Schedulers.io())
+                .supplyAsync(() -> ModpackApplication.buildExportFileTree(gameInstance), Schedulers.io())
                 .whenCompleteAsync((root, throwable) -> {
                     if (throwable == null) {
                         if (root != null) {
-                            treeView.setRoot(rootNode = root);
+                            treeView.setRoot(rootNode = toTreeItem(root));
                         } else {
                             placeholderPane.setVisible(true);
                         }
@@ -119,77 +114,18 @@ public final class ModpackFileSelectionPage extends BorderPane implements Wizard
                         spinnerPane.setFailedReason(i18n("modpack.files.load_failed"));
                     }
                     spinnerPane.setLoading(false);
-                }, Schedulers.javafx());
+                }, FXExecutors.executor());
     }
 
-    private ModpackFileTreeItem getTreeItem(Path file, String basePath, int level) {
-        if (Files.notExists(file))
-            return null;
-
-        boolean isDirectory = Files.isDirectory(file);
-
-        ModAdviser.ModSuggestion state = ModAdviser.ModSuggestion.SUGGESTED;
-        if (level > 0) {
-            state = adviser.advise(StringUtils.substringAfter(basePath, "minecraft/") + (isDirectory ? "/" : ""), isDirectory);
-
-            String fileName = FileUtils.getName(file);
-
-            if (!isDirectory) {
-                switch (fileName) {
-                    case ".DS_Store", // macOS system file
-                         "desktop.ini", "Thumbs.db" // Windows system files
-                            -> state = ModAdviser.ModSuggestion.HIDDEN;
-                }
-                if (fileName.startsWith("._")) // macOS system file
-                    state = ModAdviser.ModSuggestion.HIDDEN;
-                if (FileUtils.getNameWithoutExtension(file).equals(gameInstance.getId().toString()))
-                    state = ModAdviser.ModSuggestion.HIDDEN;
-            }
-
-            if (isDirectory) {
-                if (fileName.equals(gameInstance.getId() + "-natives")) { // Ignore <version>-natives
-                    state = ModAdviser.ModSuggestion.HIDDEN;
-                }
-                if (level == 1 && fileName.startsWith("natives-")) { // Ignore natives-os-arch
-                    state = ModAdviser.ModSuggestion.HIDDEN;
-                }
-            }
-            if (state == ModAdviser.ModSuggestion.HIDDEN)
-                return null;
+    /// Converts one application export node into the JavaFX tree item hierarchy.
+    private ModpackFileTreeItem toTreeItem(ModpackApplication.ExportFileNode node) {
+        ModpackFileTreeItem item = new ModpackFileTreeItem(node.name(), node.path());
+        item.setSelected(node.selected());
+        item.setIndeterminate(node.indeterminate());
+        for (ModpackApplication.ExportFileNode child : node.children()) {
+            item.getChildren().add(toTreeItem(child));
         }
-
-        ModpackFileTreeItem node = new ModpackFileTreeItem(level == 0 ? gameInstance.getId().toString() : StringUtils.substringAfterLast(basePath, '/'), basePath);
-        if (state == ModAdviser.ModSuggestion.SUGGESTED)
-            node.setSelected(true);
-
-        if (isDirectory) {
-            try (var stream = Files.list(file)) {
-                stream.map(path -> Pair.pair(path, Files.isDirectory(path))).sorted((p1, p2) -> {
-                    if (p1.value().equals(p2.value())) return FileUtils.getName(p1.key()).compareToIgnoreCase(FileUtils.getName(p2.key()));
-                    return p1.value() ? -1 : 1;
-                }).map(Pair::key).forEach(it -> {
-                    ModpackFileTreeItem subNode = getTreeItem(it, basePath + "/" + FileUtils.getName(it), level + 1);
-                    if (subNode != null) {
-                        node.setSelected(subNode.isSelected() || node.isSelected());
-                        if (!subNode.isSelected()) {
-                            node.setIndeterminate(true);
-                        }
-                        node.getChildren().add(subNode);
-                    }
-                });
-            } catch (IOException e) {
-                LOG.warning("Failed to list contents of " + file, e);
-            }
-
-            if (!node.isSelected()) node.setIndeterminate(false);
-
-            // Empty folder need not to be displayed.
-            if (node.getChildren().isEmpty()) {
-                return null;
-            }
-        }
-
-        return node;
+        return item;
     }
 
     /// Appends selected paths relative to `minecraft/`, traversing partially selected directories.

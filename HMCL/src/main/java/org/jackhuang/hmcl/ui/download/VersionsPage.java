@@ -15,23 +15,14 @@ import javafx.scene.image.ImageView;
 import javafx.scene.input.KeyCode;
 import javafx.scene.input.KeyEvent;
 import javafx.scene.layout.*;
-import org.jackhuang.hmcl.download.DownloadProvider;
-import org.jackhuang.hmcl.download.ComponentRemoteVersion;
-import org.jackhuang.hmcl.download.cleanroom.CleanroomRemoteVersion;
-import org.jackhuang.hmcl.download.fabric.FabricAPIRemoteVersion;
-import org.jackhuang.hmcl.download.fabric.FabricRemoteVersion;
-import org.jackhuang.hmcl.download.forge.ForgeRemoteVersion;
-import org.jackhuang.hmcl.download.game.GameRemoteVersion;
-import org.jackhuang.hmcl.download.legacyfabric.LegacyFabricAPIRemoteVersion;
-import org.jackhuang.hmcl.download.legacyfabric.LegacyFabricRemoteVersion;
-import org.jackhuang.hmcl.download.liteloader.LiteLoaderRemoteVersion;
-import org.jackhuang.hmcl.download.neoforge.NeoForgeRemoteVersion;
-import org.jackhuang.hmcl.download.optifine.OptiFineRemoteVersion;
-import org.jackhuang.hmcl.download.quilt.QuiltAPIRemoteVersion;
-import org.jackhuang.hmcl.download.quilt.QuiltRemoteVersion;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.application.DownloadApplication.DownloadVersion;
+import org.jackhuang.hmcl.download.DownloadSource;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.setting.GameInstanceIconType;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.instances.InstanceIcons;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -41,10 +32,8 @@ import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.wizard.Navigation;
 import org.jackhuang.hmcl.ui.wizard.Refreshable;
 import org.jackhuang.hmcl.ui.wizard.WizardPage;
-import org.jackhuang.hmcl.util.NativePatcher;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.i18n.I18n;
-import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
 
@@ -62,15 +51,15 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
     private final GameComponentType componentType;
     private final String title;
     private final Navigation navigation;
-    private final DownloadProvider downloadProvider;
+    private final DownloadSource downloadProvider;
     private final Runnable callback;
 
-    private final ObservableList<ComponentRemoteVersion> versions = FXCollections.observableArrayList();
+    private final ObservableList<DownloadVersion> versions = FXCollections.observableArrayList();
     private final ObjectProperty<Status> status = new SimpleObjectProperty<>(Status.LOADING);
 
     public VersionsPage(Navigation navigation,
                         String title, GameVersionNumber gameVersion,
-                        DownloadProvider downloadProvider,
+                        DownloadSource downloadProvider,
                         GameComponentType componentType,
                         Runnable callback) {
         this.title = title;
@@ -95,8 +84,8 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
 
     private void load(boolean refresh) {
         status.set(Status.LOADING);
-        Task<?> task = downloadProvider.getVersionsAsync(componentType, gameVersion, refresh)
-                .whenCompleteAsync(Schedulers.javafx(), (items, exception) -> {
+        Task<?> task = DownloadApplication.getVersionsAsync(downloadProvider, componentType, gameVersion, refresh)
+                .whenCompleteAsync(FXExecutors.executor(), (items, exception) -> {
                     if (exception == null) {
                         versions.setAll(items);
                         status.set(Status.SUCCESS);
@@ -135,7 +124,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
         OLD
     }
 
-    private static class RemoteVersionListCell extends ListCell<ComponentRemoteVersion> {
+    private static class RemoteVersionListCell extends ListCell<DownloadVersion> {
         private final VersionsPage control;
 
         private final TwoLineListItem twoLineListItem = new TwoLineListItem();
@@ -143,7 +132,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
         private final RipplerContainer ripplerContainer;
 
         /// Creates a version row constrained to its list viewport; null creates a sizing-only row.
-        RemoteVersionListCell(VersionsPage control, @Nullable ListView<ComponentRemoteVersion> listView) {
+        RemoteVersionListCell(VersionsPage control, @Nullable ListView<DownloadVersion> listView) {
             this.control = control;
 
             if (listView != null)
@@ -180,7 +169,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
         }
 
         private void onAction() {
-            ComponentRemoteVersion item = getItem();
+            DownloadVersion item = getItem();
             if (item == null)
                 return;
 
@@ -189,17 +178,19 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
         }
 
         private void onOpenWiki() {
-            ComponentRemoteVersion item = getItem();
-            if (!(item instanceof GameRemoteVersion))
+            DownloadVersion item = getItem();
+            if (item == null)
                 return;
 
-            FXUtils.openLink(I18n.getWikiLink((GameRemoteVersion) item));
+            @Nullable String wikiUrl = DownloadApplication.getWikiUrl(item);
+            if (wikiUrl != null)
+                FXUtils.openLink(wikiUrl);
         }
 
         /// Updates the shared row for a remote version or clears the graphic for an empty cell.
         @Override
-        public void updateItem(@Nullable ComponentRemoteVersion remoteVersion, boolean empty) {
-            @Nullable ComponentRemoteVersion oldRemoteVersion = getItem();
+        public void updateItem(@Nullable DownloadVersion remoteVersion, boolean empty) {
+            @Nullable DownloadVersion oldRemoteVersion = getItem();
             boolean oldEmpty = isEmpty();
 
             super.updateItem(remoteVersion, empty);
@@ -214,66 +205,58 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
             }
             setGraphic(ripplerContainer);
 
-            twoLineListItem.setTitle(I18n.getDisplayVersion(remoteVersion));
-            if (remoteVersion.getReleaseDate() != null) {
-                twoLineListItem.setSubtitle(I18n.formatDateTime(remoteVersion.getReleaseDate()));
+            twoLineListItem.setTitle(DownloadApplication.getDisplayVersion(remoteVersion));
+            if (remoteVersion.releaseDate() != null) {
+                twoLineListItem.setSubtitle(I18n.formatDateTime(remoteVersion.releaseDate()));
             } else {
                 twoLineListItem.setSubtitle(null);
             }
 
             var tags = new ArrayList<Tag>(2);
 
-            if (remoteVersion instanceof GameRemoteVersion) {
-                ComponentRemoteVersion.Type versionType = remoteVersion.getVersionType();
-                GameVersionNumber gameVersion = remoteVersion.getGameVersion();
+            if (remoteVersion.isGame()) {
+                DownloadApplication.Type versionType = remoteVersion.versionType();
+                GameVersionNumber gameVersion = remoteVersion.gameVersion();
 
                 switch (versionType) {
                     case RELEASE -> {
                         tags.add(new Tag(i18n("instance.game.release")));
-                        imageView.setImage(GameInstanceIconType.GRASS.getIcon());
+                        imageView.setImage(InstanceIcons.bundled(GameInstanceIconType.GRASS));
                     }
                     case SNAPSHOT, PENDING, UNOBFUSCATED -> {
-                        if (versionType == ComponentRemoteVersion.Type.SNAPSHOT && gameVersion.isAprilFools()) {
+                        if (remoteVersion.isAprilFools()) {
                             tags.add(new Tag(i18n("instance.game.april_fools")));
-                            imageView.setImage(GameInstanceIconType.APRIL_FOOLS.getIcon());
+                            imageView.setImage(InstanceIcons.bundled(GameInstanceIconType.APRIL_FOOLS));
                         } else {
                             tags.add(new Tag(i18n("instance.game.snapshot")));
-                            imageView.setImage(GameInstanceIconType.COMMAND.getIcon());
+                            imageView.setImage(InstanceIcons.bundled(GameInstanceIconType.COMMAND));
                         }
                     }
                     default -> {
                         tags.add(new Tag(i18n("instance.game.old")));
-                        imageView.setImage(GameInstanceIconType.CRAFT_TABLE.getIcon());
+                        imageView.setImage(InstanceIcons.bundled(GameInstanceIconType.CRAFT_TABLE));
                     }
                 }
 
-                switch (NativePatcher.checkSupportedStatus(gameVersion, SystemInfo.SYSTEM_PLATFORM, SystemInfo.SYSTEM_VERSION)) {
+                switch (DownloadApplication.checkSupportedStatus(gameVersion)) {
                     case UNTESTED -> tags.add(Tag.warning(i18n("instance.game.support_status.untested")));
                     case UNSUPPORTED -> tags.add(Tag.warning(i18n("instance.game.support_status.unsupported")));
                 }
             } else {
-                GameInstanceIconType iconType;
-                if (remoteVersion instanceof LiteLoaderRemoteVersion)
-                    iconType = GameInstanceIconType.CHICKEN;
-                else if (remoteVersion instanceof OptiFineRemoteVersion)
-                    iconType = GameInstanceIconType.OPTIFINE;
-                else if (remoteVersion instanceof ForgeRemoteVersion)
-                    iconType = GameInstanceIconType.FORGE;
-                else if (remoteVersion instanceof CleanroomRemoteVersion)
-                    iconType = GameInstanceIconType.CLEANROOM;
-                else if (remoteVersion instanceof NeoForgeRemoteVersion)
-                    iconType = GameInstanceIconType.NEO_FORGE;
-                else if (remoteVersion instanceof LegacyFabricRemoteVersion || remoteVersion instanceof LegacyFabricAPIRemoteVersion)
-                    iconType = GameInstanceIconType.LEGACY_FABRIC;
-                else if (remoteVersion instanceof FabricRemoteVersion || remoteVersion instanceof FabricAPIRemoteVersion)
-                    iconType = GameInstanceIconType.FABRIC;
-                else if (remoteVersion instanceof QuiltRemoteVersion || remoteVersion instanceof QuiltAPIRemoteVersion)
-                    iconType = GameInstanceIconType.QUILT;
-                else
-                    iconType = GameInstanceIconType.COMMAND;
+                GameInstanceIconType iconType = switch (remoteVersion.kind()) {
+                    case LITELOADER -> GameInstanceIconType.CHICKEN;
+                    case OPTIFINE -> GameInstanceIconType.OPTIFINE;
+                    case FORGE -> GameInstanceIconType.FORGE;
+                    case CLEANROOM -> GameInstanceIconType.CLEANROOM;
+                    case NEOFORGE -> GameInstanceIconType.NEO_FORGE;
+                    case LEGACY_FABRIC -> GameInstanceIconType.LEGACY_FABRIC;
+                    case FABRIC -> GameInstanceIconType.FABRIC;
+                    case QUILT -> GameInstanceIconType.QUILT;
+                    default -> GameInstanceIconType.COMMAND;
+                };
 
-                imageView.setImage(iconType.getIcon());
-                String displayGameVersion = I18n.getDisplayVersion(remoteVersion.getGameVersion());
+                imageView.setImage(InstanceIcons.bundled(iconType));
+                String displayGameVersion = I18n.getDisplayVersion(remoteVersion.gameVersion());
 
                 if (twoLineListItem.getSubtitle() == null)
                     twoLineListItem.setSubtitle(displayGameVersion);
@@ -285,7 +268,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
     }
 
     private static final class VersionsPageSkin extends SkinBase<VersionsPage> {
-        private final JFXListView<ComponentRemoteVersion> list;
+        private final JFXListView<DownloadVersion> list;
 
         private final TransitionPane transitionPane;
         private final JFXSpinner spinner;
@@ -312,7 +295,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
             column2.setMaxWidth(150);
             ColumnConstraints column3 = new ColumnConstraints();
 
-            if (control.downloadProvider.hasType(control.componentType))
+            if (DownloadApplication.hasType(control.downloadProvider, control.componentType))
                 searchPane.getColumnConstraints().setAll(nameColumn, column1, nameColumn, column2, column3);
             else
                 searchPane.getColumnConstraints().setAll(nameColumn, column1, column3);
@@ -351,7 +334,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
                     JFXButton refreshButton = FXUtils.newRaisedButton(i18n("button.refresh"));
                     refreshButton.setOnAction(event -> control.onRefresh());
 
-                    if (control.downloadProvider.hasType(control.componentType)) {
+                    if (DownloadApplication.hasType(control.downloadProvider, control.componentType)) {
                         searchPane.addRow(rowIndex++,
                                 new Label(i18n("instance.search")), nameField,
                                 new Label(i18n("instance.game.type")), categoryField,
@@ -387,7 +370,7 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
                         RemoteVersionListCell dummyCell = new RemoteVersionListCell(control, null);
                         dummyCell.twoLineListItem.setTitle("Dummy");
                         dummyCell.twoLineListItem.setSubtitle("Dummy");
-                        dummyCell.imageView.setImage(GameInstanceIconType.GRASS.getIcon());
+                        dummyCell.imageView.setImage(InstanceIcons.bundled(GameInstanceIconType.GRASS));
                         // Prepare the unattached row root; its content already belongs to the rippler.
                         prepareNode(dummyCell.ripplerContainer);
                         list.setFixedCellSize(dummyCell.ripplerContainer.prefHeight(-1));
@@ -450,20 +433,19 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
         }
 
         private void updateList() {
-            Stream<ComponentRemoteVersion> versions = getSkinnable().versions.stream();
+            Stream<DownloadVersion> versions = getSkinnable().versions.stream();
 
             VersionTypeFilter filter = categoryField.getSelectionModel().getSelectedItem();
             if (filter != null)
                 versions = versions.filter(it -> {
-                    ComponentRemoteVersion.Type versionType = it.getVersionType();
+                    DownloadApplication.Type versionType = it.versionType();
                     return switch (filter) {
-                        case RELEASE -> versionType == ComponentRemoteVersion.Type.RELEASE;
-                        case SNAPSHOTS -> versionType == ComponentRemoteVersion.Type.SNAPSHOT
-                                || versionType == ComponentRemoteVersion.Type.PENDING
-                                || versionType == ComponentRemoteVersion.Type.UNOBFUSCATED;
-                        case APRIL_FOOLS -> versionType == ComponentRemoteVersion.Type.SNAPSHOT
-                                && it.getGameVersion().isAprilFools();
-                        case OLD -> versionType == ComponentRemoteVersion.Type.OLD;
+                        case RELEASE -> versionType == DownloadApplication.Type.RELEASE;
+                        case SNAPSHOTS -> versionType == DownloadApplication.Type.SNAPSHOT
+                                || versionType == DownloadApplication.Type.PENDING
+                                || versionType == DownloadApplication.Type.UNOBFUSCATED;
+                        case APRIL_FOOLS -> it.isAprilFools();
+                        case OLD -> versionType == DownloadApplication.Type.OLD;
                         // case ALL,
                         default -> true;
                     };
@@ -474,13 +456,13 @@ public final class VersionsPage extends Control implements WizardPage, Refreshab
                 if (nameQuery.startsWith("regex:")) {
                     try {
                         Pattern pattern = Pattern.compile(nameQuery.substring("regex:".length()));
-                        versions = versions.filter(it -> pattern.matcher(it.getSelfVersion()).find());
+                        versions = versions.filter(it -> pattern.matcher(it.selfVersion()).find());
                     } catch (Throwable e) {
                         LOG.warning("Illegal regular expression: " + nameQuery, e);
                     }
                 } else {
                     String lowerQueryString = nameQuery.toLowerCase(Locale.ROOT);
-                    versions = versions.filter(it -> it.getSelfVersion().toLowerCase(Locale.ROOT).contains(lowerQueryString));
+                    versions = versions.filter(it -> it.selfVersion().toLowerCase(Locale.ROOT).contains(lowerQueryString));
                 }
             }
 

@@ -2,33 +2,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
 import org.jetbrains.annotations.Nullable;
 
 public class GameListItem extends GameItem {
     private final boolean isModpack;
     private final BooleanProperty selected = new SimpleBooleanProperty(this, "selected");
 
-    public GameListItem(HMCLGameInstance gameInstance) {
+    public GameListItem(ManagedGameInstance gameInstance) {
         super(gameInstance);
-        HMCLGameRepository repository = gameInstance.getRepository();
+        ManagedGameRepository repository = gameInstance.getRepository();
         GameInstanceID instanceId = gameInstance.getId();
         this.isModpack = gameInstance.isModpack();
         selected.bind(Bindings.createBooleanBinding(
                 () -> {
                     if (repository.getGameDirectory() != GameDirectoryManager.getSelectedGameDirectory()) return false;
-                    @Nullable HMCLGameInstance selectedInstance = repository.getSelectedInstance();
+                    @Nullable ManagedGameInstance selectedInstance = repository.getSelectedInstance();
                     return selectedInstance != null && selectedInstance.getId().equals(instanceId);
                 },
-                GameDirectoryManager.selectedGameDirectoryProperty(),
-                GameDirectoryManager.selectedInstanceProperty()));
+                GameDirectoryBindings.selectedGameDirectoryProperty(),
+                GameDirectoryBindings.selectedInstanceProperty()));
     }
 
     public ReadOnlyBooleanProperty selectedProperty() {

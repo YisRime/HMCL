@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.task;
 
-import javafx.application.Platform;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.MathUtils;
 import org.jackhuang.hmcl.util.platform.Bits;
@@ -18,7 +17,7 @@ import java.util.function.Function;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
-/// Supplies executors used for task bodies, blocking I/O, and JavaFX callbacks.
+/// Supplies framework-independent executors used for task bodies and blocking I/O.
 public final class Schedulers {
 
     /// Prevents instantiation.
@@ -82,11 +81,6 @@ public final class Schedulers {
     /// pool that can compensate for workers waiting on child tasks.
     public static Executor defaultScheduler() {
         return Holder.TASK_EXECUTOR;
-    }
-
-    /// Dispatches work to the JavaFX application thread.
-    public static Executor javafx() {
-        return Platform::runLater;
     }
 
     /// Logs the application shutdown request.

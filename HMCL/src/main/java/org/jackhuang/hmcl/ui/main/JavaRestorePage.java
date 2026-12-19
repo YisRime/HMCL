@@ -4,73 +4,71 @@ package org.jackhuang.hmcl.ui.main;
 
 import com.jfoenix.controls.JFXButton;
 import javafx.beans.InvalidationListener;
-import javafx.beans.WeakInvalidationListener;
 import javafx.beans.property.ObjectProperty;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.SimpleObjectProperty;
-import javafx.collections.ObservableSet;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
-import org.jackhuang.hmcl.java.JavaManager;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.JavaApplication;
+import org.jackhuang.hmcl.application.SettingsApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.*;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.construct.PageCloseEvent;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.Paths;
 import java.util.ArrayList;
+import java.util.Set;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
-/**
- * @author Glavo
- */
+/// Displays disabled Java paths and the actions for restoring or forgetting them.
+///
+/// @author Glavo
+@NotNullByDefault
 public final class JavaRestorePage extends ListPaneBase<JavaRestorePage.DisabledJavaItem> implements DecoratorPage {
-
+    /// Title and navigation state of this page.
     private final ObjectProperty<State> state = new SimpleObjectProperty<>(State.fromTitle(i18n("java.disabled.management")));
 
+    /// Page-owned delivery of immutable disabled-path snapshots on the FX thread.
+    private final FXStateBinding<@Unmodifiable Set<String>> disabledJava;
+
+    /// Keeps the list refresh callback alive while this page is reachable.
     @SuppressWarnings("FieldCanBeLocal")
     private final InvalidationListener listener;
 
-    public JavaRestorePage(ObservableSet<String> disabledJava) {
+    /// Displays the current disabled paths and subscribes without retaining the page in business state.
+    public JavaRestorePage() {
+        disabledJava = new FXStateBinding<>(SettingsApplication.disabledJavaState());
         getListView().setPadding(Insets.EMPTY);
         this.listener = o -> {
-            ArrayList<DisabledJavaItem> result = new ArrayList<>(disabledJava.size());
-            for (String path : disabledJava) {
-                Path realPath = null;
-
-                try {
-                    realPath = Paths.get(path).toRealPath();
-                } catch (IOException ignored) {
-                }
-
-                result.add(new DisabledJavaItem(disabledJava, path, realPath));
+            @Unmodifiable Set<String> paths = disabledJava.get();
+            ArrayList<DisabledJavaItem> result = new ArrayList<>(paths.size());
+            for (JavaApplication.DisabledJavaEntry entry : JavaApplication.getDisabledJavaEntries()) {
+                result.add(new DisabledJavaItem(entry));
             }
-            result.sort((a, b) -> {
-                if (a.realPath == null && b.realPath != null)
-                    return -1;
-                if (a.realPath != null && b.realPath == null)
-                    return 1;
-                return a.path.compareTo(b.path);
-            });
             getItems().setAll(result);
 
             if (result.isEmpty()) {
+                disabledJava.dispose();
                 fireEvent(new PageCloseEvent());
             }
         };
-        disabledJava.addListener(new WeakInvalidationListener(listener));
+        disabledJava.addListener(listener);
         listener.invalidated(disabledJava);
     }
 
+    /// Creates an unanimated cell for a disabled-path control.
     @Override
     protected ItemCell<DisabledJavaItem> createItemCell(ListView<DisabledJavaItem> listView) {
         ItemCell<DisabledJavaItem> cell = ItemCell.forNode(listView);
@@ -78,48 +76,41 @@ public final class JavaRestorePage extends ListPaneBase<JavaRestorePage.Disabled
         return cell;
     }
 
+    /// Returns the title and navigation state of this page.
     @Override
     public ReadOnlyObjectProperty<State> stateProperty() {
         return state;
     }
 
+    /// A disabled executable path and the explicit settings commands used by its buttons.
     static final class DisabledJavaItem extends Control {
-        final ObservableSet<String> disabledJava;
-        final String path;
-        final Path realPath;
+        /// Resolved disabled Java path and its filesystem presentation data.
+        final JavaApplication.DisabledJavaEntry entry;
 
-        DisabledJavaItem(ObservableSet<String> disabledJava, String path, Path realPath) {
-            this.disabledJava = disabledJava;
-            this.path = path;
-            this.realPath = realPath;
+        /// Captures one resolved disabled Java entry.
+        DisabledJavaItem(JavaApplication.DisabledJavaEntry entry) {
+            this.entry = entry;
         }
 
+        /// Builds the path label and actions for an existing or missing executable.
         @Override
         protected Skin<?> createDefaultSkin() {
             return new DisabledJavaItemSkin(this);
         }
 
+        /// Reveals the Java installation directory when the executable still exists.
         void onReveal() {
-            if (realPath != null) {
-                Path target;
-                Path parent = realPath.getParent();
-                if (parent != null
-                        && parent.getParent() != null
-                        && parent.getFileName() != null
-                        && parent.getFileName().toString().equals("bin")
-                        && Files.exists(parent.getParent().resolve("release"))) {
-                    target = parent.getParent();
-                } else {
-                    target = realPath;
-                }
-
+            @Nullable Path target = entry.revealTarget();
+            if (target != null) {
                 FXUtils.showFileInExplorer(target);
             }
         }
 
+        /// Removes the disabled marker and starts the existing asynchronous Java registration task.
         void onRestore() {
-            disabledJava.remove(path);
-            JavaManager.getAddJavaTask(realPath).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+            if (entry.realPath() == null)
+                return;
+            JavaApplication.restoreDisabledJava(entry.path()).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
                 if (exception != null) {
                     LOG.warning("Failed to add java", exception);
                     Controllers.dialog(i18n("java.add.failed"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
@@ -127,19 +118,22 @@ public final class JavaRestorePage extends ListPaneBase<JavaRestorePage.Disabled
             }).start();
         }
 
+        /// Forgets a missing executable without exposing a mutable settings collection.
         void onRemove() {
-            disabledJava.remove(path);
+            JavaApplication.forgetDisabledJava(entry.path());
         }
     }
 
+    /// Renders the path with reveal, restore or remove actions.
     private static final class DisabledJavaItemSkin extends SkinBase<DisabledJavaItem> {
+        /// Creates the actions appropriate for the item's filesystem resolution.
         DisabledJavaItemSkin(DisabledJavaItem skinnable) {
             super(skinnable);
 
             skinnable.setPickOnBounds(false);
             BorderPane root = new BorderPane();
 
-            Label label = new Label(skinnable.path);
+            Label label = new Label(skinnable.entry.path());
             label.setMouseTransparent(true);
             BorderPane.setAlignment(label, Pos.CENTER_LEFT);
             root.setCenter(label);
@@ -151,7 +145,7 @@ public final class JavaRestorePage extends ListPaneBase<JavaRestorePage.Disabled
                 revealButton.setOnAction(e -> skinnable.onReveal());
                 FXUtils.installFastTooltip(revealButton, i18n("reveal.in_file_manager"));
 
-                if (skinnable.realPath == null) {
+                if (skinnable.entry.realPath() == null) {
                     revealButton.setDisable(true);
 
                     JFXButton removeButton = FXUtils.newToggleButton4(SVG.DELETE_FOREVER);

@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.setting;
 
-import javafx.beans.InvalidationListener;
 import org.jackhuang.hmcl.task.FetchTask;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.NetworkUtils;
@@ -93,17 +92,17 @@ public final class ProxyManager {
         });
 
         defaultProxySelector = getProxySelector();
-        InvalidationListener updateProxySelector = observable -> defaultProxySelector = getProxySelector();
-        settings().proxyTypeProperty().addListener(updateProxySelector);
-        settings().proxyHostProperty().addListener(updateProxySelector);
-        settings().proxyPortProperty().addListener(updateProxySelector);
+        Runnable updateProxySelector = () -> defaultProxySelector = getProxySelector();
+        settings().proxyTypeProperty().onChange(updateProxySelector);
+        settings().proxyHostProperty().onChange(updateProxySelector);
+        settings().proxyPortProperty().onChange(updateProxySelector);
 
         defaultAuthenticator = getAuthenticator();
-        InvalidationListener updateAuthenticator = observable -> defaultAuthenticator = getAuthenticator();
-        settings().proxyTypeProperty().addListener(updateAuthenticator);
-        settings().hasProxyAuthProperty().addListener(updateAuthenticator);
-        settings().proxyUserProperty().addListener(updateAuthenticator);
-        settings().proxyPasswordProperty().addListener(updateAuthenticator);
+        Runnable updateAuthenticator = () -> defaultAuthenticator = getAuthenticator();
+        settings().proxyTypeProperty().onChange(updateAuthenticator);
+        settings().hasProxyAuthProperty().onChange(updateAuthenticator);
+        settings().proxyUserProperty().onChange(updateAuthenticator);
+        settings().proxyPasswordProperty().onChange(updateAuthenticator);
 
         FetchTask.notifyInitialized();
     }

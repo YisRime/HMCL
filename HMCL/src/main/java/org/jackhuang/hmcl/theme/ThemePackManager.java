@@ -3,12 +3,9 @@
 package org.jackhuang.hmcl.theme;
 
 import com.google.gson.JsonParseException;
-import javafx.scene.paint.Color;
-import javafx.scene.paint.Paint;
 import kala.compress.archivers.zip.ZipArchiveEntry;
 import kala.compress.archivers.zip.ZipArchiveReader;
 import org.glavo.monetfx.Brightness;
-import org.glavo.monetfx.ColorRole;
 import org.glavo.monetfx.ColorStyle;
 import org.glavo.monetfx.Contrast;
 import org.glavo.url.WebURL;
@@ -18,7 +15,6 @@ import org.jackhuang.hmcl.setting.LauncherSettings;
 import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.setting.ThemeColorType;
 import org.jackhuang.hmcl.task.CacheFileTask;
-import org.jackhuang.hmcl.util.MathUtils;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.i18n.LocalizedText;
@@ -95,100 +91,6 @@ public final class ThemePackManager {
         }
     }
 
-    /// Identifies where an installed theme pack is stored.
-    public sealed interface ThemePackLocation permits ThemePackLocation.Local, ThemePackLocation.Builtin {
-        /// Returns whether this location points to launcher-bundled resources.
-        ///
-        /// @return `true` for built-in theme packs
-        boolean builtin();
-
-        /// Returns the backing filesystem path for local theme packs.
-        ///
-        /// @return the backing file or directory, or `null` for non-filesystem locations
-        @Nullable Path file();
-
-        /// A theme pack stored as a filesystem file or directory.
-        ///
-        /// @param file the backing file or directory
-        @NotNullByDefault
-        record Local(Path file) implements ThemePackLocation {
-            /// Creates a local theme-pack location.
-            ///
-            /// @param file the backing file or directory
-            public Local {
-                file = Objects.requireNonNull(file).toAbsolutePath().normalize();
-            }
-
-            /// Returns whether this location points to launcher-bundled resources.
-            @Override
-            public boolean builtin() {
-                return false;
-            }
-        }
-
-        /// A theme pack bundled in launcher classpath resources.
-        ///
-        /// @param id the built-in theme-pack ID
-        @NotNullByDefault
-        record Builtin(String id) implements ThemePackLocation {
-            /// Creates a built-in theme-pack location.
-            ///
-            /// @param id the built-in theme-pack ID
-            public Builtin {
-                id = ThemePackManifest.requirePackageId(id);
-            }
-
-            /// Returns whether this location points to launcher-bundled resources.
-            @Override
-            public boolean builtin() {
-                return true;
-            }
-
-            /// Returns the backing filesystem path for local theme packs.
-            @Override
-            public @Nullable Path file() {
-                return null;
-            }
-        }
-    }
-
-    /// A theme pack available to the launcher.
-    ///
-    /// @param location where this theme pack is stored
-    /// @param manifest the parsed manifest
-    public record InstalledThemePack(ThemePackLocation location, ThemePackManifest manifest) {
-        /// Creates an installed user theme-pack descriptor.
-        ///
-        /// @param file     the installed theme-pack file
-        /// @param manifest the parsed manifest
-        public InstalledThemePack(Path file, ThemePackManifest manifest) {
-            this(new ThemePackLocation.Local(file), manifest);
-        }
-
-        /// Creates an available theme-pack descriptor.
-        ///
-        /// @param location where this theme pack is stored
-        /// @param manifest the parsed manifest
-        public InstalledThemePack {
-            Objects.requireNonNull(location);
-            Objects.requireNonNull(manifest);
-        }
-
-        /// Returns whether this package is bundled with the launcher resources.
-        ///
-        /// @return `true` for built-in theme packs
-        public boolean builtin() {
-            return location.builtin();
-        }
-
-        /// Returns the backing filesystem path for local theme packs.
-        ///
-        /// @return the backing file or directory, or `null` for built-in theme packs
-        public @Nullable Path file() {
-            return location.file();
-        }
-    }
-
     /// A theme pack assembled from launcher settings and ready to export.
     ///
     /// @param manifest       the manifest to write
@@ -216,132 +118,6 @@ public final class ThemePackManager {
             assets = List.copyOf(assets);
             temporaryFiles = List.copyOf(temporaryFiles);
         }
-    }
-
-    /// A concrete launcher background resolved from either custom settings or a selected theme.
-    ///
-    /// @param type                    the launcher background source type
-    /// @param builtinBackgroundId     the selected built-in wallpaper ID, or `null` when not using a built-in wallpaper
-    /// @param imagePath               the resolved local image file or directory, or `null` when not using a local image
-    /// @param imageResource           the resolved theme-pack image resource, or `null` when not using a theme-pack image
-    /// @param networkImageUrl         the remote image URL, or `null` when not using a network image
-    /// @param networkImageCachePolicy whether the remote image cache policy is explicitly overridden, or `null` for default behavior
-    /// @param paint                   the resolved background paint, or `null` when not using a paint background
-    /// @param opacity                 the background opacity clamped to `[0, 1]`
-    public record ResolvedBackground(
-            BackgroundType type,
-            @Nullable String builtinBackgroundId,
-            @Nullable Path imagePath,
-            @Nullable ThemePackResource imageResource,
-            @Nullable String networkImageUrl,
-            @Nullable NetworkBackgroundImageCachePolicy networkImageCachePolicy,
-            @Nullable Paint paint,
-            double opacity) {
-        /// Creates a resolved launcher background without a built-in wallpaper ID.
-        ///
-        /// @param type                    the launcher background source type
-        /// @param imagePath               the resolved local image file or directory, or `null` when not using a local image
-        /// @param networkImageUrl         the remote image URL, or `null` when not using a network image
-        /// @param networkImageCachePolicy whether the remote image cache policy is explicitly overridden, or `null` for default behavior
-        /// @param paint                   the resolved background paint, or `null` when not using a paint background
-        /// @param opacity                 the background opacity clamped to `[0, 1]`
-        public ResolvedBackground(
-                BackgroundType type,
-                @Nullable Path imagePath,
-                @Nullable String networkImageUrl,
-                @Nullable NetworkBackgroundImageCachePolicy networkImageCachePolicy,
-                @Nullable Paint paint,
-                double opacity) {
-            this(type, null, imagePath, null, networkImageUrl, networkImageCachePolicy, paint, opacity);
-        }
-
-        /// Creates a resolved launcher background with a theme-pack image resource.
-        ///
-        /// @param type          the launcher background source type
-        /// @param imagePath     the resolved local image file, or `null` when the resource is not a direct file
-        /// @param imageResource the resolved theme-pack image resource
-        /// @param opacity       the background opacity clamped to `[0, 1]`
-        public ResolvedBackground(
-                BackgroundType type,
-                @Nullable Path imagePath,
-                ThemePackResource imageResource,
-                double opacity) {
-            this(type, null, imagePath, imageResource, null, null, null, opacity);
-        }
-
-        /// Creates a resolved launcher background.
-        ///
-        /// @param type                    the launcher background source type
-        /// @param builtinBackgroundId     the selected built-in wallpaper ID, or `null` when not using a built-in wallpaper
-        /// @param imagePath               the resolved local image file or directory, or `null` when not using a local image
-        /// @param networkImageUrl         the remote image URL, or `null` when not using a network image
-        /// @param networkImageCachePolicy whether the remote image cache policy is explicitly overridden, or `null` for default behavior
-        /// @param paint                   the resolved background paint, or `null` when not using a paint background
-        /// @param opacity                 the background opacity clamped to `[0, 1]`
-        public ResolvedBackground(
-                BackgroundType type,
-                @Nullable String builtinBackgroundId,
-                @Nullable Path imagePath,
-                @Nullable String networkImageUrl,
-                @Nullable NetworkBackgroundImageCachePolicy networkImageCachePolicy,
-                @Nullable Paint paint,
-                double opacity) {
-            this(type, builtinBackgroundId, imagePath, null, networkImageUrl, networkImageCachePolicy, paint, opacity);
-        }
-
-        /// Creates a resolved launcher background.
-        ///
-        /// @param type                    the launcher background source type
-        /// @param builtinBackgroundId     the selected built-in wallpaper ID, or `null` when not using a built-in wallpaper
-        /// @param imagePath               the resolved local image file or directory, or `null` when not using a local image
-        /// @param imageResource           the resolved theme-pack image resource, or `null` when not using a theme-pack image
-        /// @param networkImageUrl         the remote image URL, or `null` when not using a network image
-        /// @param networkImageCachePolicy whether the remote image cache policy is explicitly overridden, or `null` for default behavior
-        /// @param paint                   the resolved background paint, or `null` when not using a paint background
-        /// @param opacity                 the background opacity clamped to `[0, 1]`
-        public ResolvedBackground {
-            Objects.requireNonNull(type);
-            if (builtinBackgroundId != null) {
-                builtinBackgroundId = builtinBackgroundId.trim();
-                if (builtinBackgroundId.isEmpty()) {
-                    throw new IllegalArgumentException("Resolved background built-in wallpaper ID is blank");
-                }
-            }
-            opacity = Double.isFinite(opacity)
-                    ? MathUtils.clamp(opacity, 0.0, 1.0)
-                    : 1.0;
-        }
-
-        /// Returns a copy with a different opacity.
-        public ResolvedBackground withOpacity(double opacity) {
-            return new ResolvedBackground(
-                    type,
-                    builtinBackgroundId,
-                    imagePath,
-                    imageResource,
-                    networkImageUrl,
-                    networkImageCachePolicy,
-                    paint,
-                    opacity);
-        }
-
-        /// Returns a copy with a different remote image cache policy.
-        ///
-        /// @param networkImageCachePolicy the new remote image cache policy
-        /// @return the copied background
-        public ResolvedBackground withNetworkImageCachePolicy(
-                @Nullable NetworkBackgroundImageCachePolicy networkImageCachePolicy) {
-            return new ResolvedBackground(
-                    type,
-                    builtinBackgroundId,
-                    imagePath,
-                    imageResource,
-                    networkImageUrl,
-                    networkImageCachePolicy,
-                    paint,
-                    opacity);
-        }
-
     }
 
     /// Loads and parses a theme-pack file or unpacked theme-pack directory.
@@ -592,7 +368,7 @@ public final class ThemePackManager {
 
         ThemeReference reference = new ThemeReference(manifest.id(), theme.id());
         LauncherSettings currentSettings = settings();
-        currentSettings.getThemeAppearanceOverrides().clear();
+        currentSettings.setThemeAppearanceOverrides(Set.of());
         currentSettings.selectedThemeProperty().set(reference);
     }
 
@@ -603,11 +379,22 @@ public final class ThemePackManager {
     /// @param version    the exported package version
     /// @param packName   the exported package display name
     /// @param authorName the exported package author name
+    /// @param context the resolved condition context for the export
+    /// @param systemThemeColor the current operating-system accent color
     /// @throws IOException if the current appearance cannot be exported
-    public static void exportCurrent(Path outputFile, String packId, String version, String packName, String authorName) throws IOException {
+    public static void exportCurrent(
+            Path outputFile,
+            String packId,
+            String version,
+            String packName,
+            String authorName,
+            ThemeResolveContext context,
+            ThemeColor systemThemeColor) throws IOException {
         Objects.requireNonNull(outputFile);
+        Objects.requireNonNull(context);
+        Objects.requireNonNull(systemThemeColor);
 
-        ExportedThemePack themePack = createCurrent(packId, version, packName, authorName);
+        ExportedThemePack themePack = createCurrent(packId, version, packName, authorName, context, systemThemeColor);
         try {
             ThemePackExporter.export(themePack.manifest(), themePack.assets(), outputFile);
         } finally {
@@ -627,9 +414,19 @@ public final class ThemePackManager {
     /// @param version    the exported package version
     /// @param packName   the exported package display name
     /// @param authorName the exported package author name
+    /// @param context the resolved condition context for the export
+    /// @param systemThemeColor the current operating-system accent color
     /// @return the exportable theme-pack descriptor
     /// @throws IOException if the current appearance cannot be represented as a theme pack
-    public static ExportedThemePack createCurrent(String packId, String version, String packName, String authorName) throws IOException {
+    public static ExportedThemePack createCurrent(
+            String packId,
+            String version,
+            String packName,
+            String authorName,
+            ThemeResolveContext context,
+            ThemeColor systemThemeColor) throws IOException {
+        Objects.requireNonNull(context);
+        Objects.requireNonNull(systemThemeColor);
         packId = ThemePackManifest.requirePackageId(packId);
         version = requireNonBlank(version, "version");
         packName = requireNonBlank(packName, "packName");
@@ -638,15 +435,15 @@ public final class ThemePackManager {
         List<ThemePackAsset> assets = new ArrayList<>();
         List<Path> temporaryFiles = new ArrayList<>();
         try {
-            ThemeBackgroundSettings background = createCurrentBackground(assets, temporaryFiles);
+            ThemeBackgroundSettings background = createCurrentBackground(assets, temporaryFiles, context);
             ThemeAppearance appearance = new ThemeAppearance(
-                    currentThemeColorSource(),
-                    currentControlledBrightness(),
-                    currentColorStyle(),
+                    currentThemeColorSource(context, systemThemeColor),
+                    currentControlledBrightness(context),
+                    currentColorStyle(context),
                     null,
                     background,
-                    new ThemeTitleBar(currentTitleBarTransparent()),
-                    currentWindowTransparent());
+                    new ThemeTitleBar(currentTitleBarTransparent(context)),
+                    currentWindowTransparent(context));
             Theme theme = new Theme(
                     null,
                     null,
@@ -678,10 +475,10 @@ public final class ThemePackManager {
     }
 
     /// Returns the current launcher theme color source as a theme-pack directive.
-    private static ThemeColorSource currentThemeColorSource() throws IOException {
-        BackgroundType backgroundType = resolveCurrentBackground(currentResolveContext()).type();
-        if (!SettingsManager.settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_COLOR)) {
-            @Nullable ThemeColorSource colorSource = resolveCurrentThemeColorSource(currentResolveContext());
+    private static ThemeColorSource currentThemeColorSource(ThemeResolveContext context, ThemeColor systemThemeColor) throws IOException {
+        BackgroundType backgroundType = resolveCurrentBackground(context).type();
+        if (!settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_COLOR)) {
+            @Nullable ThemeColorSource colorSource = resolveCurrentThemeColorSource(context);
             if (colorSource != null) {
                 if (colorSource instanceof ThemeColorSource.Wallpaper && backgroundType == BackgroundType.THEME_COLOR) {
                     return ThemeColorSource.DEFAULT;
@@ -698,7 +495,7 @@ public final class ThemePackManager {
             return ThemeColorSource.DEFAULT;
         }
         if (themeColorType == ThemeColorType.SYSTEM) {
-            return ThemeColorSource.custom(Themes.getSystemThemeColor());
+            return ThemeColorSource.custom(systemThemeColor);
         }
         if (themeColorType == ThemeColorType.BACKGROUND) {
             if (backgroundType == BackgroundType.THEME_COLOR) {
@@ -707,23 +504,34 @@ public final class ThemePackManager {
             return ThemeColorSource.wallpaper();
         }
 
-        ThemeColor color = Objects.requireNonNullElse(settings().customThemeColorProperty().get(), ThemeColor.DEFAULT);
-        return ThemeColorSource.custom(color);
+        @Nullable ThemeColor color = ThemeColor.of(settings().customThemeColorProperty().get());
+        return ThemeColorSource.custom(Objects.requireNonNullElse(color, ThemeColor.DEFAULT));
     }
 
     /// Returns the current launcher color style as a theme-pack directive.
-    private static ColorStyle currentColorStyle() throws IOException {
-        return SettingsManager.settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_COLOR_STYLE)
-                ? Objects.requireNonNullElse(settings().themeColorStyleProperty().get(), ResolvedTheme.DEFAULT.colorStyle())
+    private static ColorStyle currentColorStyle(ThemeResolveContext context) throws IOException {
+        return settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_COLOR_STYLE)
+                ? Objects.requireNonNullElse(parseColorStyle(settings().themeColorStyleProperty().get()), ResolvedTheme.DEFAULT.colorStyle())
                 : Objects.requireNonNullElse(
-                        resolveCurrentThemeColorStyle(currentResolveContext()),
+                        resolveCurrentThemeColorStyle(context),
                         ResolvedTheme.DEFAULT.colorStyle());
     }
 
+    private static @Nullable ColorStyle parseColorStyle(@Nullable String value) {
+        if (StringUtils.isBlank(value)) {
+            return null;
+        }
+        try {
+            return ColorStyle.valueOf(value);
+        } catch (IllegalArgumentException ignored) {
+            return null;
+        }
+    }
+
     /// Returns the current launcher brightness as an explicit theme-pack directive, or `null` for auto mode.
-    private static @Nullable Brightness currentControlledBrightness() throws IOException {
-        if (!SettingsManager.settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE)) {
-            return resolveCurrentThemeBrightness(currentResolveContext());
+    private static @Nullable Brightness currentControlledBrightness(ThemeResolveContext context) throws IOException {
+        if (!settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_BRIGHTNESS_MODE)) {
+            return resolveCurrentThemeBrightness(context);
         }
 
         String brightness = settings().themeBrightnessModeProperty().get();
@@ -738,17 +546,17 @@ public final class ThemePackManager {
     }
 
     /// Returns whether the current title bar should be transparent.
-    private static boolean currentTitleBarTransparent() throws IOException {
-        return SettingsManager.settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_TITLE_BAR_TRANSPARENT)
+    private static boolean currentTitleBarTransparent(ThemeResolveContext context) throws IOException {
+        return settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_TITLE_BAR_TRANSPARENT)
                 ? settings().titleBarTransparentProperty().get()
-                : Objects.requireNonNullElse(resolveCurrentTitleBarTransparent(currentResolveContext()), false);
+                : Objects.requireNonNullElse(resolveCurrentTitleBarTransparent(context), false);
     }
 
     /// Returns whether the current launcher window should be transparent.
-    private static boolean currentWindowTransparent() throws IOException {
-        return SettingsManager.settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_WINDOW_TRANSPARENT)
+    private static boolean currentWindowTransparent(ThemeResolveContext context) throws IOException {
+        return settings().getThemeAppearanceOverrides().contains(LauncherSettings.THEME_APPEARANCE_WINDOW_TRANSPARENT)
                 ? settings().windowTransparentProperty().get()
-                : Objects.requireNonNullElse(resolveCurrentWindowTransparent(currentResolveContext()), false);
+                : Objects.requireNonNullElse(resolveCurrentWindowTransparent(context), false);
     }
 
     /// Resolves the selected theme's controlled brightness.
@@ -830,13 +638,6 @@ public final class ThemePackManager {
         }
 
         return theme.resolve(context);
-    }
-
-    /// Returns the current condition resolution context.
-    ///
-    /// @return the current resolution context
-    public static ThemeResolveContext currentResolveContext() {
-        return ThemeResolveContext.current(Themes.getThemeConditionBrightness());
     }
 
     /// Resolves the background currently selected by launcher settings.
@@ -925,14 +726,20 @@ public final class ThemePackManager {
                     null,
                     null,
                     null,
-                    settings().backgroundFallbackPaintProperty().get(),
+                    null,
+                    null,
+                    Objects.requireNonNullElse(settings().backgroundFallbackPaintProperty().get(), "0xffffffff"),
+                    null,
                     opacity);
             case THEME_COLOR -> new ResolvedBackground(
                     BackgroundType.THEME_COLOR,
                     null,
                     null,
                     null,
-                    Themes.getColorScheme().getColor(ColorRole.SURFACE_CONTAINER),
+                    null,
+                    null,
+                    null,
+                    null,
                     opacity);
             case CUSTOM, NETWORK, DEFAULT -> new ResolvedBackground(
                     BackgroundType.BUILTIN,
@@ -1006,14 +813,20 @@ public final class ThemePackManager {
                     null,
                     null,
                     null,
-                    settings().customBackgroundPaintProperty().get(),
+                    null,
+                    null,
+                    Objects.requireNonNullElse(settings().customBackgroundPaintProperty().get(), "0xffffffff"),
+                    null,
                     opacity);
             case THEME_COLOR -> new ResolvedBackground(
                     BackgroundType.THEME_COLOR,
                     null,
                     null,
                     null,
-                    Themes.getColorScheme().getColor(ColorRole.SURFACE_CONTAINER),
+                    null,
+                    null,
+                    null,
+                    null,
                     opacity);
         };
     }
@@ -1106,7 +919,7 @@ public final class ThemePackManager {
                 location,
                 background,
                 1.0,
-                appearance.toResolvedTheme(context).toColorScheme().getColor(ColorRole.SURFACE_CONTAINER));
+                appearance.toResolvedTheme(context));
     }
 
     /// Resolves a concrete launcher background from a theme-pack background object.
@@ -1114,7 +927,7 @@ public final class ThemePackManager {
             ThemePackLocation location,
             ThemeBackgroundSettings background,
             double fallbackOpacity,
-            Paint themeColorPaint) throws IOException {
+            ResolvedTheme appearanceTheme) throws IOException {
         double opacity = Objects.requireNonNullElse(background.opacity(), fallbackOpacity);
         @Nullable ThemeBackground source = background.source();
         if (source instanceof ThemeBackground.Default) {
@@ -1152,7 +965,10 @@ public final class ThemePackManager {
                     null,
                     null,
                     null,
-                    themeColorPaint,
+                    null,
+                    null,
+                    null,
+                    appearanceTheme,
                     opacity);
         }
         if (source instanceof ThemeBackground.Paint paint) {
@@ -1161,7 +977,7 @@ public final class ThemePackManager {
                     null,
                     null,
                     null,
-                    parsePaint(requireNonBlank(paint.paint(), "background.paint")),
+                    requireNonBlank(paint.paint(), "background.paint"),
                     opacity);
         }
         return new ResolvedBackground(
@@ -1424,8 +1240,9 @@ public final class ThemePackManager {
     /// Creates the background model for the current launcher settings.
     private static ThemeBackgroundSettings createCurrentBackground(
             List<ThemePackAsset> assets,
-            List<Path> temporaryFiles) throws IOException {
-        ResolvedBackground background = resolveCurrentBackground(currentResolveContext());
+            List<Path> temporaryFiles,
+            ThemeResolveContext context) throws IOException {
+        ResolvedBackground background = resolveCurrentBackground(context);
         Double opacity = background.opacity();
         return switch (background.type()) {
             case DEFAULT -> new ThemeBackgroundSettings(
@@ -1441,7 +1258,7 @@ public final class ThemePackManager {
                     createCurrentNetworkBackgroundSource(assets, temporaryFiles, background),
                     opacity);
             case PAINT -> new ThemeBackgroundSettings(
-                    new ThemeBackground.Paint(Objects.requireNonNullElse(background.paint(), Color.WHITE).toString()),
+                    new ThemeBackground.Paint(Objects.requireNonNullElse(background.paint(), "0xffffffff")),
                     opacity);
             case THEME_COLOR -> new ThemeBackgroundSettings(
                     new ThemeBackground.ThemeColor(),
@@ -1577,15 +1394,6 @@ public final class ThemePackManager {
             return normalizedId;
         }
         throw new IOException("Theme packs cannot reference built-in wallpaper: " + normalizedId);
-    }
-
-    /// Parses a serialized JavaFX paint value.
-    private static Paint parsePaint(String value) throws IOException {
-        try {
-            return Paint.valueOf(value);
-        } catch (IllegalArgumentException e) {
-            throw new IOException("Invalid theme background paint: " + value, e);
-        }
     }
 
     /// Returns a non-blank string value.

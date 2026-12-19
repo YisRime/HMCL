@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXPopup;
 import com.jfoenix.controls.JFXTextField;
@@ -21,9 +22,9 @@ import javafx.scene.control.Label;
 import javafx.scene.control.ListView;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.application.ModpackApplication;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
@@ -33,10 +34,10 @@ import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.ui.directory.GameDirectoryListItem;
 import org.jackhuang.hmcl.ui.directory.GameDirectoryPage;
 import org.jackhuang.hmcl.ui.download.ModpackInstallWizardProvider;
-import org.jackhuang.hmcl.util.FXThread;
+import org.jackhuang.hmcl.ui.FXThread;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.javafx.MappedObservableList;
+import org.jackhuang.hmcl.ui.binding.MappedObservableList;
 
 import java.nio.file.Path;
 import java.util.List;
@@ -56,7 +57,7 @@ public class GameListPage extends DecoratorAnimatedPage implements DecoratorPage
 
     /// Creates game-directory navigation, its bottom action, and the instance list.
     public GameListPage() {
-        gameDirectoryListItems = MappedObservableList.create(GameDirectoryManager.getGameDirectories(), gameDirectory -> {
+        gameDirectoryListItems = MappedObservableList.create(GameDirectoryBindings.getGameDirectories(), gameDirectory -> {
             GameDirectoryListItem item = new GameDirectoryListItem(gameDirectory);
             FXUtils.onSecondaryButtonClicked(item, () -> {
                 PopupMenu menu = new PopupMenu();
@@ -134,7 +135,7 @@ public class GameListPage extends DecoratorAnimatedPage implements DecoratorPage
         public GameList() {
             getListView().setItems(filteredList);
 
-            GameDirectoryManager.registerVersionsListener(this::loadVersions);
+            GameDirectoryBindings.registerVersionsListener(this::loadVersions);
 
             setOnFailedAction(e -> Instances.addNewGame());
 
@@ -202,7 +203,7 @@ public class GameListPage extends DecoratorAnimatedPage implements DecoratorPage
         }
 
         @FXThread
-        private void loadVersions(HMCLGameRepository repository) {
+        private void loadVersions(ManagedGameRepository repository) {
             listenerHolder.clear();
             setLoading(true);
             setFailedReason(null);
@@ -250,7 +251,7 @@ public class GameListPage extends DecoratorAnimatedPage implements DecoratorPage
         }
 
         public void refreshList() {
-            GameDirectoryManager.getSelectedRepository().refreshAsync().start();
+            GameDirectoryManager.refreshSelectedRepository();
         }
 
         /// Shows the requested toolbar and focuses the search input when appropriate.

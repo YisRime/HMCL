@@ -64,8 +64,8 @@ public final class ThemePackManifestTest {
                 """, ThemePackManifest.class));
         Theme theme = manifest.themes().get(0);
 
-        ThemePackManager.ResolvedBackground background = ThemePackManager.resolveBackgroundAfterApplyingTheme(
-                new ThemePackManager.InstalledThemePack(Path.of("example.hmcl-theme"), manifest),
+        ResolvedBackground background = ThemePackManager.resolveBackgroundAfterApplyingTheme(
+                new InstalledThemePack(Path.of("example.hmcl-theme"), manifest),
                 theme,
                 new ThemeResolveContext(Brightness.LIGHT, "linux", "en"));
 

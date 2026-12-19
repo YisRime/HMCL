@@ -3,10 +3,11 @@
 package org.jackhuang.hmcl.ui.animation;
 
 import javafx.scene.Node;
+import org.jackhuang.hmcl.ui.binding.LauncherSettingValues;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.application.SettingsApplication.settings;
 
 /**
  * @author Glavo
@@ -23,7 +24,8 @@ public final class AnimationUtils {
     public static void init() {
     }
 
-    private static final boolean ENABLED = !settings().isAnimationDisabled();
+    /// Cached animation policy, safe to initialize before the FX application thread starts.
+    private static final boolean ENABLED = !LauncherSettingValues.animationDisabled(settings());
 
     /// Enables window animations except on Unix-like desktops other than macOS.
     private static final boolean PLAY_WINDOW_ANIMATION = ENABLED

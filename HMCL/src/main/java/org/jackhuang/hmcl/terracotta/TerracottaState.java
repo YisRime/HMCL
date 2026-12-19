@@ -4,15 +4,13 @@ package org.jackhuang.hmcl.terracotta;
 
 import com.google.gson.JsonParseException;
 import com.google.gson.annotations.SerializedName;
-import javafx.application.Platform;
-import javafx.beans.property.ReadOnlyDoubleProperty;
-import javafx.beans.property.ReadOnlyDoubleWrapper;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskListener;
 import org.jackhuang.hmcl.terracotta.profile.TerracottaProfile;
 import org.jackhuang.hmcl.terracotta.provider.AbstractTerracottaProvider;
-import org.jackhuang.hmcl.util.InvocationDispatcher;
 import org.jackhuang.hmcl.util.ProgressThrottle;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jackhuang.hmcl.util.gson.JsonSubtype;
 import org.jackhuang.hmcl.util.gson.JsonType;
 import org.jackhuang.hmcl.util.gson.TolerableValidationException;
@@ -57,7 +55,7 @@ public abstract sealed class TerracottaState {
     /// Tracks a bundle download and coordinates installation with a local archive.
     public static final class Preparing extends TerracottaState implements AbstractTerracottaProvider.DownloadContext {
         /// Latest download progress visible to the UI, initially indeterminate.
-        private final ReadOnlyDoubleWrapper progress = new ReadOnlyDoubleWrapper(-1);
+        private final MutableState<Double> progress = new MutableState<>(-1.0);
         /// The download selected by the provider before its body starts.
         private volatile @Nullable Task<?> downloadTask;
 
@@ -69,9 +67,9 @@ public abstract sealed class TerracottaState {
             this.hasInstallFence = new AtomicBoolean(hasInstallFence);
         }
 
-        /// Returns the JavaFX download fraction, initially indeterminate.
-        public ReadOnlyDoubleProperty progressProperty() {
-            return progress.getReadOnlyProperty();
+        /// Returns the framework-independent download progress value.
+        public State<Double> progressState() {
+            return progress.view();
         }
 
         /// Claims the right to install once, returning false if it is no longer available.
@@ -90,19 +88,16 @@ public abstract sealed class TerracottaState {
             downloadTask = task;
         }
 
-        /// Publishes throttled progress from the selected download on the JavaFX thread.
-        TaskListener downloadListener() {
+        /// Creates a throttled listener that publishes the selected download progress on its reporting thread.
+        public TaskListener progressListener() {
             return new TaskListener() {
                 /// Limits progress submissions for this download.
                 private final ProgressThrottle throttle = new ProgressThrottle();
-                /// Coalesces accepted updates until the JavaFX thread consumes them.
-                private final InvocationDispatcher<Double> updates = InvocationDispatcher.runOn(Platform::runLater, progress::set);
-
-                /// {@inheritDoc}
+                /// Publishes accepted progress from the download task's callback thread.
                 @Override
                 public synchronized void onTaskProgress(Task<?> task, double fraction) {
                     if (task == downloadTask && throttle.shouldReport(fraction))
-                        updates.accept(fraction);
+                        progress.set(fraction);
                 }
             };
         }

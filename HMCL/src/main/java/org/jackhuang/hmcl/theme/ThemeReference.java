@@ -22,9 +22,9 @@ public record ThemeReference(
     /// @param packId the theme-pack identifier
     /// @param themeId the selected theme identifier inside the pack, or `null` for an unnamed single-theme pack
     public ThemeReference {
-        packId = ThemePackManifest.requirePackageId(packId);
+        packId = ThemeIdentifiers.requirePackageId(packId);
         if (themeId != null) {
-            themeId = ThemePackManifest.requireThemeId(themeId);
+            themeId = ThemeIdentifiers.requireThemeId(themeId);
         }
     }
 }

@@ -17,7 +17,7 @@ import javafx.scene.layout.*;
 import javafx.scene.paint.Color;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
-import org.jackhuang.hmcl.util.javafx.MappedObservableList;
+import org.jackhuang.hmcl.ui.binding.MappedObservableList;
 import org.jetbrains.annotations.Nullable;
 
 public class ComponentList extends Control implements NoPaddingComponent {

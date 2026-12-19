@@ -12,8 +12,9 @@ import javafx.scene.Node;
 import javafx.scene.control.Label;
 import javafx.scene.layout.StackPane;
 import org.jackhuang.hmcl.auth.Account;
-import org.jackhuang.hmcl.setting.Accounts;
+import org.jackhuang.hmcl.application.AccountApplication;
 import org.jackhuang.hmcl.ui.FXUtils;
+import org.jackhuang.hmcl.ui.binding.AccountBindings;
 import org.jackhuang.hmcl.ui.construct.AdvancedListBox;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -36,7 +37,7 @@ public final class AccountListPopupMenu extends StackPane {
     }
 
     @SuppressWarnings("FieldCanBeLocal")
-    private final BooleanBinding isEmpty = Bindings.isEmpty(Accounts.getAccounts());
+    private final BooleanBinding isEmpty = Bindings.isEmpty(AccountBindings.getAccounts());
     @SuppressWarnings("FieldCanBeLocal")
     private final InvalidationListener listener;
 
@@ -50,11 +51,11 @@ public final class AccountListPopupMenu extends StackPane {
         listener = o -> {
             box.clear();
 
-            for (Account account : Accounts.getAccounts()) {
+            for (Account account : AccountBindings.getAccounts()) {
                 AccountAdvancedListItem item = new AccountAdvancedListItem(account);
-                if (Accounts.getSelectedAccount() == account) item.setActive(true);
+                if (AccountApplication.getSelectedAccount() == account) item.setActive(true);
                 item.setOnAction(e -> {
-                    Accounts.setSelectedAccount(account);
+                    AccountApplication.setSelectedAccount(account);
                     if (getScene().getWindow() instanceof JFXPopup popup)
                         popup.hide();
                 });
@@ -65,7 +66,7 @@ public final class AccountListPopupMenu extends StackPane {
             Platform.runLater(() -> box.setVvalue(0.0));
         };
         listener.invalidated(null);
-        Accounts.getAccounts().addListener(new WeakInvalidationListener(listener));
+        AccountBindings.getAccounts().addListener(new WeakInvalidationListener(listener));
 
         Label placeholder = new Label(i18n("account.empty"));
         placeholder.setStyle("-fx-padding: 10px; -fx-text-fill: -monet-on-surface-variant; -fx-font-style: italic;");

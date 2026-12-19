@@ -11,7 +11,6 @@ import javafx.beans.InvalidationListener;
 import javafx.beans.WeakInvalidationListener;
 import javafx.beans.binding.Bindings;
 import javafx.beans.property.BooleanProperty;
-import javafx.beans.property.ReadOnlyBooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
 import javafx.collections.ListChangeListener;
 import javafx.collections.ObservableList;
@@ -30,10 +29,11 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.addon.datapack.DataPack;
+import org.jackhuang.hmcl.application.DataPackApplication;
 import org.jackhuang.hmcl.game.World;
-import org.jackhuang.hmcl.image.ImageLoaders;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -42,11 +42,13 @@ import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
+import org.jackhuang.hmcl.ui.binding.FXStateList;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.javafx.ItemPropertyAsyncCache;
-import org.jackhuang.hmcl.util.javafx.MappedObservableList;
+import org.jackhuang.hmcl.ui.binding.ItemPropertyAsyncCache;
+import org.jackhuang.hmcl.ui.binding.MappedObservableList;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
@@ -83,13 +85,14 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
     private final FilteredList<DataPackInfoObject> filteredItems;
 
     private final World world;
-    private final DataPack dataPack;
+    private final DataPackApplication dataPack;
     final BooleanProperty readOnly;
 
+    /// Creates data-pack views and owns the UI adaptation of the world's business snapshots.
     public DataPackListPage(WorldManagePage worldManagePage) {
         world = worldManagePage.getWorld();
-        dataPack = new DataPack(world.getFile().resolve("datapacks"));
-        filteredItems = new FilteredList<>(MappedObservableList.create(dataPack.getPacks(), DataPackInfoObject::new));
+        dataPack = new DataPackApplication(world);
+        filteredItems = new FilteredList<>(MappedObservableList.create(new FXStateList<>(dataPack.packsState()), DataPackInfoObject::new));
         readOnly = worldManagePage.readOnlyProperty();
         FXUtils.applyDragListener(this, it -> Objects.equals("zip", FileUtils.getExtension(it)),
                 this::installMultiDataPack, this::refresh);
@@ -101,7 +104,7 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
 
     @Override
     protected ItemCell<DataPackInfoObject> createItemCell(ListView<DataPackInfoObject> listView) {
-        return new DataPackCell(listView, readOnly);
+        return new DataPackCell(listView, readOnly, dataPack);
     }
 
     /// Configures the list and its page actions.
@@ -231,7 +234,7 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
     public void refresh() {
         setLoading(true);
         Task.runAsync(dataPack::loadFromDir)
-                .whenCompleteAsync(Schedulers.javafx(), (ignored, failureCause) -> setLoading(false))
+                .whenCompleteAsync(FXExecutors.executor(), (ignored, failureCause) -> setLoading(false))
                 .start();
     }
 
@@ -270,7 +273,7 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
                 .map(DataPackInfoObject::getPackInfo)
                 .forEach(pack -> {
                     try {
-                        pack.setActive(enabled);
+                        dataPack.setActive(pack, enabled);
                     } catch (IOException e) {
                         failed.add(pack.getPath().toString());
                         LOG.warning("Failed to enable or disable datapack \"" + pack.getId() + "\"", e);
@@ -323,10 +326,10 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
     }
 
     static class DataPackInfoObject {
-        private final DataPack.Pack packInfo;
+        private final DataPackApplication.PackEntry packInfo;
         private final ItemPropertyAsyncCache<Image, DataPackInfoObject> iconCache;
 
-        DataPackInfoObject(DataPack.Pack packInfo) {
+        DataPackInfoObject(DataPackApplication.PackEntry packInfo) {
             this.packInfo = packInfo;
             this.iconCache = new ItemPropertyAsyncCache.Soft<>(this, this::loadIcon, this::getDefaultIcon);
         }
@@ -339,7 +342,7 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
             return packInfo.getDescription().toStringSingleLine();
         }
 
-        DataPack.Pack getPackInfo() {
+        DataPackApplication.PackEntry getPackInfo() {
             return packInfo;
         }
 
@@ -355,17 +358,25 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
     }
 
     private static final class DataPackCell extends ItemCell<DataPackInfoObject> {
+        private final DataPackApplication dataPack;
         private final JFXSwitch activeSwitch = new JFXSwitch();
         ImageContainer imageContainer = new ImageContainer(32);
         final TwoLineListItem content = new TwoLineListItem();
 
-        private final InvalidationListener activeListener = obs -> activeSwitch.setSelected(getItem().getPackInfo().isActive());
+        /// Binding owned by the current reusable row, detached before a different pack is shown.
+        private @Nullable FXStateBinding<Boolean> observedActiveProperty;
+        /// Applies business changes after the binding has dispatched them to FX.
+        private final InvalidationListener activeListener = obs -> {
+            @Nullable FXStateBinding<Boolean> active = observedActiveProperty;
+            if (active != null)
+                activeSwitch.setSelected(active.get());
+        };
         private final WeakInvalidationListener weakActiveListener = new WeakInvalidationListener(activeListener);
-        private @Nullable ReadOnlyBooleanProperty observedActiveProperty;
 
         /// Creates a selectable data pack row whose switch follows the read-only state.
-        DataPackCell(ListView<DataPackInfoObject> listView, BooleanProperty isReadOnlyProperty) {
+        DataPackCell(ListView<DataPackInfoObject> listView, BooleanProperty isReadOnlyProperty, DataPackApplication dataPack) {
             super(listView);
+            this.dataPack = dataPack;
 
             HBox container = new HBox(8);
             container.setPickOnBounds(false);
@@ -388,21 +399,25 @@ public final class DataPackListPage extends ListPaneBase<DataPackListPage.DataPa
             setContent(container);
         }
 
+        /// Updates presentation and replaces the current pack's subscription when the row is reused.
         @Override
         protected void updateListItem(@Nullable DataPackInfoObject dataItem) {
-            if (observedActiveProperty != null)
+            if (observedActiveProperty != null) {
                 observedActiveProperty.removeListener(weakActiveListener);
+                observedActiveProperty.dispose();
+                observedActiveProperty = null;
+            }
             if (dataItem == null) return;
             content.setTitle(dataItem.getTitle());
             content.setSubtitle(dataItem.getSubtitle());
 
-            DataPack.Pack packInfo = dataItem.getPackInfo();
-            (observedActiveProperty = packInfo.activeProperty()).addListener(weakActiveListener);
+            DataPackApplication.PackEntry packInfo = dataItem.getPackInfo();
+            (observedActiveProperty = new FXStateBinding<>(packInfo.activeState())).addListener(weakActiveListener);
             activeSwitch.setDisableAnimation(true);
-            activeSwitch.setSelected(packInfo.isActive());
+            activeSwitch.setSelected(observedActiveProperty.get());
             activeSwitch.setOnAction(event -> {
                 try {
-                    packInfo.setActive(activeSwitch.isSelected());
+                    dataPack.setActive(packInfo, activeSwitch.isSelected());
                 } catch (IOException e) {
                     LOG.warning("Unable to change state of datapack " + packInfo.getPath(), e);
                     Controllers.showToast(i18n("datapack.toggle.failed"));

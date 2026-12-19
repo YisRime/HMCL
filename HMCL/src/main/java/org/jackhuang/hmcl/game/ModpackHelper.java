@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.game;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.google.gson.JsonParseException;
 import kala.compress.archivers.zip.ZipArchiveReader;
 import org.jackhuang.hmcl.Metadata;
@@ -174,7 +175,7 @@ public final class ModpackHelper {
         }
 
         return new ManuallyCreatedModpackInstallTask(zipFile, name)
-                .thenAcceptAsync(Schedulers.javafx(), location -> {
+                .thenAcceptAsync(Schedulers.io(), location -> {
                     GameDirectory newGameDirectory = new GameDirectory(
                             GameDirectoryManager.newGameDirectoryId(),
                             LocalizedText.plain(name),
@@ -281,17 +282,17 @@ public final class ModpackHelper {
     }
 
     public static void toGameSettings(MultiMCInstanceConfiguration c, GameSettings.Instance setting) {
-        setting.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+        setting.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
 
         if (c.isOverrideJavaLocation()) {
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_JAVA_TYPE);
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_CUSTOM_JAVA_PATH);
+            setting.setOverridden(GameSettings.PROPERTY_JAVA_TYPE, true);
+            setting.setOverridden(GameSettings.PROPERTY_CUSTOM_JAVA_PATH, true);
             setting.javaTypeProperty().setValue(JavaVersionType.CUSTOM);
             setting.customJavaPathProperty().setValue(Objects.requireNonNullElse(c.getJavaPath(), ""));
         }
 
         if (c.isOverrideMemory()) {
-            setting.getOverrideProperties().addAll(List.of(
+            setting.addOverrides(List.of(
                     GameSettings.PROPERTY_AUTO_MEMORY,
                     GameSettings.PROPERTY_PERM_SIZE,
                     GameSettings.PROPERTY_MAX_MEMORY,
@@ -304,7 +305,7 @@ public final class ModpackHelper {
         }
 
         if (c.isOverrideCommands()) {
-            setting.getOverrideProperties().addAll(List.of(
+            setting.addOverrides(List.of(
                     GameSettings.PROPERTY_COMMAND_WRAPPER,
                     GameSettings.PROPERTY_PRE_LAUNCH_COMMAND
             ));
@@ -313,17 +314,17 @@ public final class ModpackHelper {
         }
 
         if (c.isOverrideJavaArgs()) {
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_JVM_OPTIONS);
+            setting.setOverridden(GameSettings.PROPERTY_JVM_OPTIONS, true);
             setting.jvmOptionsProperty().setValue(Objects.requireNonNullElse(c.getJvmArgs(), ""));
         }
 
         if (c.isOverrideConsole()) {
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_SHOW_LOGS);
+            setting.setOverridden(GameSettings.PROPERTY_SHOW_LOGS, true);
             setting.showLogsProperty().setValue(c.isShowConsole());
         }
 
         if (c.isOverrideWindow()) {
-            setting.getOverrideProperties().addAll(List.of(
+            setting.addOverrides(List.of(
                     GameSettings.PROPERTY_WINDOW_TYPE,
                     GameSettings.PROPERTY_WIDTH,
                     GameSettings.PROPERTY_HEIGHT
@@ -338,7 +339,7 @@ public final class ModpackHelper {
 
     private static void applyCommandAndJvmSettings(MultiMCInstanceConfiguration c, GameSettings.Instance setting) {
         if (c.isOverrideCommands()) {
-            setting.getOverrideProperties().addAll(List.of(
+            setting.addOverrides(List.of(
                     GameSettings.PROPERTY_COMMAND_WRAPPER,
                     GameSettings.PROPERTY_PRE_LAUNCH_COMMAND
             ));
@@ -347,31 +348,31 @@ public final class ModpackHelper {
         }
 
         if (c.isOverrideJavaArgs()) {
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_JVM_OPTIONS);
+            setting.setOverridden(GameSettings.PROPERTY_JVM_OPTIONS, true);
             setting.jvmOptionsProperty().setValue(Lang.nonNull(c.getJvmArgs(), ""));
         }
     }
 
     private static Task<Void> createMultiMCPostUpdateTask(HMCLGameRepository repository, MultiMCInstanceConfiguration manifest, GameInstanceID instanceId) {
-        return Task.runAsync(Schedulers.javafx(), () -> {
+        return Task.runAsync(Schedulers.io(), () -> {
             GameSettings.Instance setting = Objects.requireNonNull(repository.getInstanceGameSettingsOrCreate(instanceId));
             ModpackHelper.applyCommandAndJvmSettings(manifest, setting);
         });
     }
 
     private static Task<Void> createMultiMCPostInstallTask(HMCLGameRepository repository, MultiMCInstanceConfiguration manifest, GameInstanceID instanceId) {
-        return Task.runAsync(Schedulers.javafx(), () -> {
+        return Task.runAsync(Schedulers.io(), () -> {
             GameSettings.Instance setting = Objects.requireNonNull(repository.getInstanceGameSettingsOrCreate(instanceId));
             ModpackHelper.toGameSettings(manifest, setting);
         });
     }
 
     private static Task<Void> createMcbbsPostInstallTask(HMCLGameRepository repository, McbbsModpackManifest manifest, GameInstanceID instanceId) {
-        return Task.runAsync(Schedulers.javafx(), () -> {
+        return Task.runAsync(Schedulers.io(), () -> {
             GameSettings.Effective effective = repository.getEffectiveGameSettings(instanceId);
             if (manifest.getLaunchInfo().getMinMemory() > effective.getMaxMemory()) {
                 GameSettings.Instance setting = Objects.requireNonNull(repository.getInstanceGameSettingsOrCreate(instanceId));
-                setting.getOverrideProperties().addAll(List.of(
+                setting.addOverrides(List.of(
                         GameSettings.PROPERTY_AUTO_MEMORY,
                         GameSettings.PROPERTY_MIN_MEMORY,
                         GameSettings.PROPERTY_MAX_MEMORY,

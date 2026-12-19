@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.directory;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXTextField;
 import com.jfoenix.validation.RequiredFieldValidator;
@@ -22,13 +23,12 @@ import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.setting.GameDirectory;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.setting.SettingsManager;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
-import org.jackhuang.hmcl.util.FXThread;
+import org.jackhuang.hmcl.ui.FXThread;
 import org.jackhuang.hmcl.util.PortablePath;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.i18n.LocalizedText;
@@ -225,9 +225,9 @@ public final class GameDirectoryPage extends BorderPane implements DecoratorPage
                     LocalizedText.plain(txtGameDirectoryName.getText()),
                     createPortableLocation());
             if (newGameDirectory.getPath().isAbsolute()) {
-                if (SettingsManager.isUserGameDirectoriesReadOnly()) {
+                if (SettingsApplication.isUserGameDirectoriesReadOnly()) {
                     Controllers.confirmBackupAndOverwrite(i18n("settings.game_directories.read_only"), () -> {
-                        SettingsManager.forceOverwriteUserGameDirectories();
+                        SettingsApplication.forceOverwriteUserGameDirectories();
                         GameDirectoryManager.addUserGameDirectory(newGameDirectory);
                         GameDirectoryManager.setSelectedGameDirectory(newGameDirectory);
                         fireEvent(new PageCloseEvent());
@@ -237,9 +237,9 @@ public final class GameDirectoryPage extends BorderPane implements DecoratorPage
                 GameDirectoryManager.addUserGameDirectory(newGameDirectory);
                 GameDirectoryManager.setSelectedGameDirectory(newGameDirectory);
             } else {
-                if (SettingsManager.isLocalGameDirectoriesReadOnly()) {
+                if (SettingsApplication.isLocalGameDirectoriesReadOnly()) {
                     Controllers.confirmBackupAndOverwrite(i18n("settings.game_directories.read_only"), () -> {
-                        SettingsManager.forceOverwriteLocalGameDirectories();
+                        SettingsApplication.forceOverwriteLocalGameDirectories();
                         GameDirectoryManager.addLocalGameDirectory(newGameDirectory);
                         GameDirectoryManager.setSelectedGameDirectory(newGameDirectory);
                         fireEvent(new PageCloseEvent());

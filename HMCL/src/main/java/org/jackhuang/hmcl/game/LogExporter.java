@@ -31,18 +31,18 @@ public final class LogExporter {
     }
 
     public static CompletableFuture<Void> exportLogs(
-            Path zipFile, DefaultGameInstance instance, LaunchOptions options, String logs, String launchScript,
+            Path zipFile, GameInstance instance, LaunchOptions options, String logs, String launchScript,
             PathMatcher logMatcher) {
-        DefaultGameRepositorySnapshot repositorySnapshot = instance.getSnapshot();
+        GameRepositorySnapshot repositorySnapshot = instance.getRepository().getSnapshot();
         Path runDirectory = instance.getRunDirectory();
         List<GameInstanceID> instances = new ArrayList<>();
 
-        GameInstanceID currentInstanceId = instance.id;
+        GameInstanceID currentInstanceId = instance.getId();
         HashSet<GameInstanceID> resolvedSoFar = new HashSet<>();
         while (true) {
             if (resolvedSoFar.contains(currentInstanceId)) break;
             resolvedSoFar.add(currentInstanceId);
-            @Nullable DefaultGameInstance currentInstance = repositorySnapshot.get(currentInstanceId);
+            @Nullable GameInstance currentInstance = repositorySnapshot.findInstance(currentInstanceId);
             if (currentInstance == null)
                 break;
             instances.add(currentInstanceId);
@@ -62,11 +62,11 @@ public final class LogExporter {
                 processLogs(runDirectory.resolve("crash-reports"), "*.txt", "crash-reports", zipper, logMatcher);
 
                 zipper.putTextFile(LOG.getLogs(), "hmcl.log");
-                zipper.putTextFile(logs, "minecraft.log");
+                zipper.putTextFile(Logger.filterForbiddenToken(logs), "minecraft.log");
                 zipper.putTextFile(Logger.filterForbiddenToken(launchScript), SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS ? "launch.bat" : "launch.sh");
 
                 for (GameInstanceID id : instances) {
-                    @Nullable DefaultGameInstance currentInstance = repositorySnapshot.get(id);
+                    @Nullable GameInstance currentInstance = repositorySnapshot.findInstance(id);
                     if (currentInstance != null) {
                         try (var writer = new OutputStreamWriter(zipper.putStream(id + ".json"), StandardCharsets.UTF_8)) {
                             JsonUtils.GSON.toJson(currentInstance.getManifest(), writer);

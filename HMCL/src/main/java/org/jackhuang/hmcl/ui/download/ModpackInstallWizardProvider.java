@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.download;
 
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
 import javafx.scene.Node;
 import org.jackhuang.hmcl.application.ModpackApplication;
 import org.jackhuang.hmcl.game.*;
@@ -10,7 +12,8 @@ import org.jackhuang.hmcl.modpack.Modpack;
 import org.jackhuang.hmcl.modpack.ModpackCompletionException;
 import org.jackhuang.hmcl.modpack.UnsupportedModpackException;
 import org.jackhuang.hmcl.modpack.server.ServerModpackManifest;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
@@ -26,25 +29,25 @@ import java.nio.file.Path;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public final class ModpackInstallWizardProvider implements WizardProvider {
-    private final HMCLGameRepository repository;
+    private final ManagedGameRepository repository;
     private final Path file;
     private final String updateVersion;
     private String iconUrl;
     private boolean hasSource;
 
-    public ModpackInstallWizardProvider(HMCLGameRepository repository) {
+    public ModpackInstallWizardProvider(ManagedGameRepository repository) {
         this(repository, null, null);
     }
 
-    public ModpackInstallWizardProvider(HMCLGameRepository repository, Path modpackFile) {
+    public ModpackInstallWizardProvider(ManagedGameRepository repository, Path modpackFile) {
         this(repository, modpackFile, null);
     }
 
-    public ModpackInstallWizardProvider(HMCLGameRepository repository, GameInstanceID updateInstanceId) {
+    public ModpackInstallWizardProvider(ManagedGameRepository repository, GameInstanceID updateInstanceId) {
         this(repository, null, updateInstanceId);
     }
 
-    public ModpackInstallWizardProvider(HMCLGameRepository repository, Path modpackFile, GameInstanceID updateInstanceId) {
+    public ModpackInstallWizardProvider(ManagedGameRepository repository, Path modpackFile, GameInstanceID updateInstanceId) {
         this.repository = repository;
         this.file = modpackFile;
         this.updateVersion = updateInstanceId != null ? updateInstanceId.toString() : null;
@@ -91,9 +94,9 @@ public final class ModpackInstallWizardProvider implements WizardProvider {
             }
             try {
                 if (serverModpackManifest != null) {
-                    return ModpackApplication.getUpdateTask(repository, serverModpackManifest, instanceId, ModpackApplication.readModpackConfiguration(repository.getLayout().getModpackConfigurationFile(instanceId)));
+                    return ModpackApplication.getUpdateTask(repository, serverModpackManifest, instanceId, ModpackApplication.readModpackConfiguration(repository, instanceId));
                 } else {
-                    return ModpackApplication.getUpdateTask(repository, selected, instanceId, ModpackApplication.readModpackConfiguration(repository.getLayout().getModpackConfigurationFile(instanceId)), excludedFiles);
+                    return ModpackApplication.getUpdateTask(repository, selected, instanceId, ModpackApplication.readModpackConfiguration(repository, instanceId), excludedFiles);
                 }
             } catch (UnsupportedModpackException | ManuallyCreatedModpackException e) {
                 Controllers.dialog(i18n("modpack.unsupported"), i18n("message.error"), MessageType.ERROR);
@@ -106,10 +109,10 @@ public final class ModpackInstallWizardProvider implements WizardProvider {
         } else {
             if (serverModpackManifest != null) {
                 return ModpackApplication.getInstallTask(repository, serverModpackManifest, instanceId, modpack)
-                        .thenRunAsync(Schedulers.javafx(), () -> repository.setSelectedInstance(repository.getInstance(instanceId)));
+                        .thenRunAsync(FXExecutors.executor(), () -> repository.setSelectedInstance(repository.getInstance(instanceId)));
             } else {
                 return ModpackApplication.getInstallTask(repository, selected, instanceId, modpack, iconUrl, excludedFiles)
-                        .thenRunAsync(Schedulers.javafx(), () -> repository.setSelectedInstance(repository.getInstance(instanceId)));
+                        .thenRunAsync(FXExecutors.executor(), () -> repository.setSelectedInstance(repository.getInstance(instanceId)));
             }
         }
     }

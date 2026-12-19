@@ -27,6 +27,11 @@ public abstract class LocalizedRemoteAddonRepository implements RemoteAddonRepos
     protected abstract RemoteAddonRepository getBackedRemoteModRepository();
 
     @Override
+    public String getSourceId() {
+        return getBackedRemoteModRepository().getSourceId();
+    }
+
+    @Override
     public String getApiBaseUrl() {
         return getBackedRemoteModRepository().getApiBaseUrl();
     }

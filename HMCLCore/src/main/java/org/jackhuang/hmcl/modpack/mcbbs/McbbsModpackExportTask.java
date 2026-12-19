@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.modpack.mcbbs;
 
-import org.jackhuang.hmcl.game.DefaultGameInstance;
+import org.jackhuang.hmcl.game.GameInstance;
 import org.jackhuang.hmcl.game.GameComponentAnalyzer;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.game.Library;
@@ -39,7 +39,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 @NotNullByDefault
 public class McbbsModpackExportTask extends Task<Void> {
     /// The fixed instance snapshot exported by this task.
-    private final DefaultGameInstance instance;
+    private final GameInstance instance;
 
     /// The validated export configuration.
     private final ModpackExportInfo info;
@@ -52,7 +52,7 @@ public class McbbsModpackExportTask extends Task<Void> {
     /// @param instance    the registered instance snapshot to export
     /// @param info        the export configuration
     /// @param modpackFile the archive to write
-    public McbbsModpackExportTask(DefaultGameInstance instance, ModpackExportInfo info, Path modpackFile) {
+    public McbbsModpackExportTask(GameInstance instance, ModpackExportInfo info, Path modpackFile) {
         this.instance = instance;
         this.info = info.validate();
         this.modpackFile = modpackFile;

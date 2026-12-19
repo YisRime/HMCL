@@ -3,9 +3,11 @@
 package org.jackhuang.hmcl.ui.instances;
 
 import javafx.stage.FileChooser;
+import org.jackhuang.hmcl.application.WorldApplication;
 import org.jackhuang.hmcl.game.World;
 import org.jackhuang.hmcl.game.WorldLockedException;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
@@ -17,7 +19,6 @@ import org.jackhuang.hmcl.util.io.FileUtils;
 
 import java.io.IOException;
 import java.nio.channels.FileChannel;
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -35,9 +36,9 @@ public final class WorldManageUIUtils {
         Controllers.confirm(
                 i18n("button.remove.confirm"),
                 i18n("world.delete"),
-                () -> Task.runAsync(() -> closeSessionLockChannel(world, sessionLockChannel))
-                        .thenRunAsync(world::delete)
-                        .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                () -> Task.runAsync(() -> WorldApplication.closeLock(world, sessionLockChannel))
+                        .thenRunAsync(() -> WorldApplication.deleteWorld(world))
+                        .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                             if (exception == null) {
                                 runnable.run();
                             } else if (exception instanceof WorldLockedException) {
@@ -65,7 +66,7 @@ public final class WorldManageUIUtils {
         }
 
         try {
-            closeSessionLockChannel(world, sessionLockChannel);
+            WorldApplication.closeLock(world, sessionLockChannel);
         } catch (IOException e) {
             return;
         }
@@ -78,20 +79,19 @@ public final class WorldManageUIUtils {
         Controllers.prompt(
                 i18n("world.duplicate.prompt"),
                 (result, handler) -> {
-                    Path targetDir = worldPath.resolveSibling(result);
-                    if (Files.exists(targetDir)) {
+                    if (WorldApplication.copyTargetExists(world, result)) {
                         handler.reject(i18n("world.duplicate.failed.already_exists"));
                         return;
                     }
 
-                    Task.runAsync(Schedulers.io(), () -> world.copy(result))
-                            .thenAcceptAsync(Schedulers.javafx(), (Void) -> Controllers.showToast(i18n("world.duplicate.success.toast")))
-                            .thenAcceptAsync(Schedulers.javafx(), (Void) -> {
+                    Task.runAsync(Schedulers.io(), () -> WorldApplication.copyWorld(world, result))
+                            .thenAcceptAsync(FXExecutors.executor(), (Void) -> Controllers.showToast(i18n("world.duplicate.success.toast")))
+                            .thenAcceptAsync(FXExecutors.executor(), (Void) -> {
                                         if (runnable != null) {
                                             runnable.run();
                                         }
                                     }
-                            ).whenCompleteAsync(Schedulers.javafx(), (ignored, throwable) -> {
+                            ).whenCompleteAsync(FXExecutors.executor(), (ignored, throwable) -> {
                                 if (throwable == null) {
                                     handler.resolve();
                                 } else {
@@ -104,24 +104,11 @@ public final class WorldManageUIUtils {
     }
 
     public static void closeSessionLockChannel(World world, FileChannel sessionLockChannel) throws IOException {
-        if (sessionLockChannel != null) {
-            try {
-                sessionLockChannel.close();
-                LOG.info("Closed session lock channel of the world " + world.getFileName());
-            } catch (IOException e) {
-                throw new IOException("Failed to close session lock channel of the world " + world.getFile(), e);
-            }
-        }
+        WorldApplication.closeLock(world, sessionLockChannel);
     }
 
     public static FileChannel getSessionLockChannel(World world) {
-        try {
-            FileChannel lock = world.lock();
-            LOG.info("Acquired lock on world " + world.getFileName());
-            return lock;
-        } catch (WorldLockedException ignored) {
-            return null;
-        }
+        return WorldApplication.lock(world);
     }
 
 }

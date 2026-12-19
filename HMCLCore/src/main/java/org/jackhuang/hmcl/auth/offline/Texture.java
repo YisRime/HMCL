@@ -2,108 +2,91 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.auth.offline;
 
-import javafx.scene.image.Image;
-import javafx.scene.image.PixelReader;
+import org.jackhuang.hmcl.image.RasterImage;
+import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.io.InputStream;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
-import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.Map;
+import java.util.Objects;
+import java.util.concurrent.ConcurrentHashMap;
 
-import static java.util.Objects.requireNonNull;
+/// Immutable offline texture pixels indexed by the established width, height and column-major pixel hash.
+///
+/// @param hash SHA-256 identity used by the local authentication server
+/// @param image immutable pixels shared with presentation adapters and PNG responses
+@NotNullByDefault
+public record Texture(String hash, RasterImage image) {
+    /// Retains decoded textures by content hash for local authentication responses.
+    private static final Map<String, Texture> textures = new ConcurrentHashMap<>();
 
-public record Texture(String hash, Image image) {
-    public Texture(String hash, Image image) {
-        this.hash = requireNonNull(hash);
-        this.image = requireNonNull(image);
+    /// Validates texture identity and pixels without exposing any toolkit image type.
+    public Texture {
+        Objects.requireNonNull(hash);
+        Objects.requireNonNull(image);
     }
 
-    private static final Map<String, Texture> textures = new HashMap<>();
-
+    /// Returns whether a content hash has already been loaded.
     public static boolean hasTexture(String hash) {
         return textures.containsKey(hash);
     }
 
-    public static Texture getTexture(String hash) {
+    /// Returns a loaded texture, or null for an unknown hash.
+    public static @Nullable Texture getTexture(String hash) {
         return textures.get(hash);
     }
 
-    private static String computeTextureHash(Image img) {
+    /// Hashes dimensions and ARGB pixels in the same order as the existing texture protocol.
+    private static String computeTextureHash(RasterImage image) {
         MessageDigest digest;
         try {
             digest = MessageDigest.getInstance("SHA-256");
         } catch (NoSuchAlgorithmException e) {
-            throw new RuntimeException(e);
+            throw new AssertionError(e);
         }
-
-        PixelReader reader = img.getPixelReader();
-        int width = (int) img.getWidth();
-        int height = (int) img.getHeight();
-        byte[] buf = new byte[4096];
-
-        putInt(buf, 0, width);
-        putInt(buf, 4, height);
-        int pos = 8;
-        for (int x = 0; x < width; x++) {
-            for (int y = 0; y < height; y++) {
-                putInt(buf, pos, reader.getArgb(x, y));
-                if (buf[pos + 0] == 0) {
-                    buf[pos + 1] = buf[pos + 2] = buf[pos + 3] = 0;
-                }
-                pos += 4;
-                if (pos == buf.length) {
-                    pos = 0;
-                    digest.update(buf, 0, buf.length);
+        byte[] buffer = new byte[4096];
+        putInt(buffer, 0, image.width());
+        putInt(buffer, 4, image.height());
+        int position = 8;
+        for (int x = 0; x < image.width(); x++) {
+            for (int y = 0; y < image.height(); y++) {
+                int pixel = image.argb(x, y);
+                // Fully transparent RGB channels do not contribute to texture identity.
+                putInt(buffer, position, pixel >>> 24 == 0 ? 0 : pixel);
+                position += 4;
+                if (position == buffer.length) {
+                    digest.update(buffer);
+                    position = 0;
                 }
             }
         }
-        if (pos > 0) {
-            digest.update(buf, 0, pos);
-        }
-
+        if (position > 0)
+            digest.update(buffer, 0, position);
         return HexFormat.of().formatHex(digest.digest());
     }
 
-    private static void putInt(byte[] array, int offset, int x) {
-        array[offset + 0] = (byte) (x >> 24 & 0xff);
-        array[offset + 1] = (byte) (x >> 16 & 0xff);
-        array[offset + 2] = (byte) (x >> 8 & 0xff);
-        array[offset + 3] = (byte) (x >> 0 & 0xff);
+    /// Writes a big-endian integer for the texture-hash input.
+    private static void putInt(byte[] array, int offset, int value) {
+        array[offset] = (byte) (value >>> 24);
+        array[offset + 1] = (byte) (value >>> 16);
+        array[offset + 2] = (byte) (value >>> 8);
+        array[offset + 3] = (byte) value;
     }
 
-    public static Texture loadTexture(InputStream in) throws IOException {
-        if (in == null) return null;
-        Image img;
-        try (InputStream is = in) {
-            img = new Image(is);
-        }
-
-        if (img.isError()) {
-            throw new IOException("No image found", img.getException());
-        }
-        return loadTexture(img);
+    /// Decodes and closes an optional stream; null inputs represent an absent skin or cape.
+    public static @Nullable Texture loadTexture(@Nullable InputStream input) throws IOException {
+        return input == null ? null : loadTexture(RasterImage.read(input));
     }
 
-    public static Texture loadTexture(Image image) {
-        if (image == null) return null;
-
+    /// Deduplicates immutable texture pixels by content hash without any UI runtime.
+    public static @Nullable Texture loadTexture(@Nullable RasterImage image) {
+        if (image == null)
+            return null;
         String hash = computeTextureHash(image);
-
-        Texture existent = textures.get(hash);
-        if (existent != null) {
-            return existent;
-        }
-
-        Texture texture = new Texture(hash, image);
-        existent = textures.putIfAbsent(hash, texture);
-
-        if (existent != null) {
-            return existent;
-        }
-        return texture;
+        return textures.computeIfAbsent(hash, key -> new Texture(key, image));
     }
-
 }

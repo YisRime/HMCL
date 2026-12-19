@@ -141,8 +141,8 @@ public final class GameSettingsInstanceTest {
         instance.customJavaVersionProperty().setValue("21");
         instance.customJavaPathProperty().setValue("/instance/java");
         instance.detectedJavaProperty().setValue(new GameSettings.DetectedJava("21.0.1+12", "instance-hash"));
-        instance.getOverrideProperties().add(GameSettings.PROPERTY_JAVA_TYPE);
-        instance.getOverrideProperties().add(GameSettings.PROPERTY_CUSTOM_JAVA_PATH);
+        instance.setOverridden(GameSettings.PROPERTY_JAVA_TYPE, true);
+        instance.setOverridden(GameSettings.PROPERTY_CUSTOM_JAVA_PATH, true);
 
         GameSettings.Effective effective = GameSettings.resolve(parent, instance);
 

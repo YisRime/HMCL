@@ -18,8 +18,9 @@ import javafx.scene.layout.VBox;
 import javafx.stage.FileChooser;
 import org.glavo.nbt.tag.*;
 import org.glavo.nbt.tag.Tag;
+import org.jackhuang.hmcl.application.WorldApplication;
 import org.jackhuang.hmcl.game.World;
-import org.jackhuang.hmcl.image.ImageLoaders;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -28,11 +29,9 @@ import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.i18n.I18n;
-import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.text.DecimalFormat;
 import java.time.Duration;
@@ -117,7 +116,7 @@ public final class WorldInfoPage extends SpinnerPane implements WorldManagePage.
                 iconPane.setTitle(i18n("world.icon"));
 
                 {
-                    iconImageView.setImage(world.getIcon() == null ? FXUtils.newBuiltinImage("/assets/img/unknown_server.png") : world.getIcon());
+                    WorldIcons.attach(world, iconImageView.imageProperty());
                 }
 
                 JFXButton editIconButton = FXUtils.newToggleButton4(SVG.EDIT, 20);
@@ -642,17 +641,18 @@ public final class WorldInfoPage extends SpinnerPane implements WorldManagePage.
             return;
         }
         if ((int) image.getWidth() == 64 && (int) image.getHeight() == 64) {
-            Path output = world.getFile().resolve("icon.png");
-            saveWorldIcon(iconPath, image, output);
+            saveWorldIcon(iconPath, image);
         } else {
             Controllers.dialog(i18n("world.icon.change.fail.not_64x64.text", (int) image.getWidth(), (int) image.getHeight()), i18n("world.icon.change.fail.not_64x64.title"), MessageDialogPane.MessageType.ERROR);
         }
     }
 
-    private void saveWorldIcon(Path sourcePath, Image image, Path targetPath) {
-        Image oldImage = iconImageView.getImage();
+    /// Replaces the stored icon and prevents an older decode from overwriting the manual update.
+    private void saveWorldIcon(Path sourcePath, Image image) {
+        @Nullable Image oldImage = iconImageView.getImage();
         try {
-            FileUtils.copyFile(sourcePath, targetPath);
+            WorldApplication.saveWorldIcon(world, sourcePath);
+            WorldIcons.detach(iconImageView.imageProperty());
             iconImageView.setImage(image);
             Controllers.showToast(i18n("world.icon.change.succeed.toast"));
         } catch (IOException e) {
@@ -661,10 +661,11 @@ public final class WorldInfoPage extends SpinnerPane implements WorldManagePage.
         }
     }
 
+    /// Removes the stored icon and cancels any pending automatic presentation update.
     private void clearWorldIcon() {
-        Path output = world.getFile().resolve("icon.png");
         try {
-            Files.deleteIfExists(output);
+            WorldApplication.deleteWorldIcon(world);
+            WorldIcons.detach(iconImageView.imageProperty());
             iconImageView.setImage(FXUtils.newBuiltinImage("/assets/img/unknown_server.png"));
         } catch (IOException e) {
             LOG.warning("Failed to delete world icon ", e);

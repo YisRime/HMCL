@@ -41,8 +41,8 @@ import javafx.scene.paint.Color;
 import javafx.stage.*;
 import javafx.util.Duration;
 import org.glavo.monetfx.ColorScheme;
-import org.jackhuang.hmcl.setting.StyleSheets;
-import org.jackhuang.hmcl.theme.Themes;
+import org.jackhuang.hmcl.ui.StyleSheets;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.util.StringUtils;
 
 import java.util.concurrent.atomic.AtomicInteger;

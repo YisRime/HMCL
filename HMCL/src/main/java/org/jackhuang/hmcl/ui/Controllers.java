@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui;
 
+import org.jackhuang.hmcl.application.ApplicationLifecycle;
+import org.jackhuang.hmcl.application.UpdateApplication;
+
+import org.jackhuang.hmcl.application.SettingsApplication;
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXDialogLayout;
 import com.jfoenix.validation.base.ValidatorBase;
@@ -19,20 +24,19 @@ import javafx.scene.control.Label;
 import javafx.scene.layout.Region;
 import javafx.stage.*;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.Launcher;
 import org.jackhuang.hmcl.Metadata;
-import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.application.GameLaunchApplication.Options;
 import org.jackhuang.hmcl.application.ModpackApplication;
-import org.jackhuang.hmcl.java.JavaManager;
+import org.jackhuang.hmcl.application.JavaApplication;
 import org.jackhuang.hmcl.java.JavaRuntime;
-import org.jackhuang.hmcl.modpack.Modpack;
 import org.jackhuang.hmcl.setting.*;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.ui.account.AccountListPage;
+import org.jackhuang.hmcl.ui.binding.AccountBindings;
+import org.jackhuang.hmcl.ui.binding.UpdateBindings;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
@@ -44,8 +48,6 @@ import org.jackhuang.hmcl.ui.terracotta.TerracottaPage;
 import org.jackhuang.hmcl.ui.instances.GameListPage;
 import org.jackhuang.hmcl.ui.instances.GameInstancePage;
 import org.jackhuang.hmcl.ui.instances.Instances;
-import org.jackhuang.hmcl.upgrade.IntegrityChecker;
-import org.jackhuang.hmcl.upgrade.UpdateChecker;
 import org.jackhuang.hmcl.util.*;
 import org.jackhuang.hmcl.util.function.ExceptionalRunnable;
 import org.jackhuang.hmcl.util.i18n.I18n;
@@ -59,17 +61,15 @@ import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.net.URI;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
 import java.util.List;
 import java.util.Objects;
 import java.util.concurrent.CompletableFuture;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
-import static org.jackhuang.hmcl.setting.SettingsManager.getAuthlibInjectorServers;
-import static org.jackhuang.hmcl.setting.SettingsManager.state;
-import static org.jackhuang.hmcl.setting.SettingsManager.userState;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
+import static org.jackhuang.hmcl.application.SettingsApplication.state;
+import static org.jackhuang.hmcl.application.SettingsApplication.userState;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -87,6 +87,8 @@ public final class Controllers {
 
     /// The coordinator for the main window's scene graph and navigation stack.
     private static @Nullable Decorator decorator;
+    /// The startup-supplied process lifecycle implementation.
+    private static @Nullable ApplicationLifecycle lifecycle;
 
     /// Prevents instantiation of this utility class.
     private Controllers() {
@@ -106,14 +108,14 @@ public final class Controllers {
                     ? i18n("launcher.title", Metadata.VERSION)
                     : i18n("launcher.title.unofficial", Metadata.VERSION));
             if (Metadata.OFFICIAL_BUILD) {
-                @Nullable Boolean selfVerified = IntegrityChecker.getSelfVerified();
+                @Nullable Boolean selfVerified = UpdateApplication.getSelfVerified();
                 if (selfVerified != null) {
                     if (!selfVerified) {
                         launcherTitle.set(i18n("launcher.title.modified", Metadata.VERSION));
                     }
                 } else {
                     Schedulers.io().execute(() -> {
-                        if (!IntegrityChecker.isSelfVerified()) {
+                        if (!UpdateApplication.isSelfVerified()) {
                             FXUtils.runInFX(() -> {
                                 //noinspection DataFlowIssue
                                 launcherTitle.set(i18n("launcher.title.modified", Metadata.VERSION));
@@ -219,9 +221,9 @@ public final class Controllers {
     public static AccountListPage getAccountListPage() {
         if (accountListPage == null) {
             accountListPage = new AccountListPage();
-            accountListPage.selectedAccountProperty().bindBidirectional(Accounts.selectedAccountProperty());
-            accountListPage.accountsProperty().bindContent(Accounts.getAccounts());
-            accountListPage.authServersProperty().bindContentBidirectional(getAuthlibInjectorServers());
+            accountListPage.selectedAccountProperty().bindBidirectional(AccountBindings.selectedAccountProperty());
+            accountListPage.accountsProperty().bindContent(AccountBindings.getAccounts());
+            accountListPage.authServersProperty().bindContent(AccountBindings.getServers());
         }
         return accountListPage;
     }
@@ -278,11 +280,35 @@ public final class Controllers {
         }
     }
 
+    /// Registers the process lifecycle implementation supplied by the startup assembly.
+    ///
+    /// @param lifecycle the process lifecycle implementation
+    public static void setLifecycle(ApplicationLifecycle lifecycle) {
+        Controllers.lifecycle = Objects.requireNonNull(lifecycle, "Application lifecycle");
+    }
+
+    /// Closes the main window and shuts down the JavaFX platform.
+    public static void stopApplication() {
+        Objects.requireNonNull(lifecycle, "Application lifecycle is not initialized").stopApplication();
+    }
+
+    /// Closes the main window without stopping the JavaFX platform.
+    public static void stopWithoutPlatform() {
+        Objects.requireNonNull(lifecycle, "Application lifecycle is not initialized").stopWithoutPlatform();
+    }
+
+    /// Flushes pending state and exits the process with the supplied status.
+    ///
+    /// @param exitCode the process exit status
+    public static void exit(int exitCode) {
+        Objects.requireNonNull(lifecycle, "Application lifecycle is not initialized").exit(exitCode);
+    }
+
     /// Configures the main stage's application identity, shutdown action, and taskbar relaunch information.
     ///
     /// @param stage the unshown main stage
     private static void configureMainStage(Stage stage) {
-        stage.setOnCloseRequest(event -> Launcher.stopApplication());
+        stage.setOnCloseRequest(event -> Controllers.stopApplication());
         FXUtils.setIcon(stage);
         stage.titleProperty().bind(launcherTitleProperty());
         WindowsNativeUtils.installWindowsAppUserModelRelaunchProperties(stage);
@@ -297,7 +323,7 @@ public final class Controllers {
         LOG.info("April Fools: " + AprilFools.isEnabled());
 
         if (System.getProperty("prism.lcdtext") == null) {
-            @Nullable String fontAntiAliasing = SettingsManager.userSettings().fontAntiAliasingProperty().get();
+            @Nullable String fontAntiAliasing = SettingsApplication.userSettings().getFontAntiAliasing();
             if ("lcd".equalsIgnoreCase(fontAntiAliasing)) {
                 LOG.info("Enable sub-pixel antialiasing");
                 System.getProperties().put("prism.lcdtext", "true");
@@ -312,7 +338,7 @@ public final class Controllers {
 
         decorator = new Decorator(getRootPage(), Controllers::configureMainStage);
         Scene mainScene = decorator.attachStage(stage);
-        getRootPage().getMainPage().showUpdateProperty().bind(UpdateChecker.checkingUpdateProperty().not().and(UpdateChecker.outdatedProperty()));
+        getRootPage().getMainPage().showUpdateProperty().bind(UpdateBindings.checkingUpdateProperty().not().and(UpdateBindings.outdatedProperty()));
         getRootPage().getMainPage().showUpdateDialogProperty().bind(
                 decorator.backableProperty().not()
                         .and(getRootPage().getMainPage().showUpdateProperty())
@@ -325,14 +351,14 @@ public final class Controllers {
             dialog(i18n("launcher.cache_directory.invalid"));
         }
 
-        Lang.thread(JavaManager::initialize, "Search Java", true);
+        Lang.thread(JavaApplication::initialize, "Search Java", true);
 
         StyleSheets.init(mainScene);
 
-        if (!SystemInfo.SYSTEM_ARCH.isX86() && SettingsManager.userState().platformPromptVersionProperty().get() < 1) {
+        if (!SystemInfo.SYSTEM_ARCH.isX86() && SettingsApplication.userState().getPlatformPromptVersion() < 1) {
             Runnable continueAction = () -> {
                 UserState userState = userState();
-                userState.platformPromptVersionProperty().set(1);
+                userState.setPlatformPromptVersion(1);
             };
 
             if (SystemInfo.CURRENT_OS == OperatingSystem.MACOS && SystemInfo.SYSTEM_ARCH == Architecture.ARM64) {
@@ -365,7 +391,7 @@ public final class Controllers {
                             downloadLink
                     );
                 Controllers.dialog(builder
-                        .ok(() -> state().getShownTips().put(JAVA_VERSION_TIP, Metadata.MINIMUM_SUPPORTED_JAVA_VERSION))
+                        .ok(() -> state().setShownTip(JAVA_VERSION_TIP, Metadata.MINIMUM_SUPPORTED_JAVA_VERSION))
                         .build());
             }
         }
@@ -375,7 +401,7 @@ public final class Controllers {
             Controllers.dialog(new MessageDialogPane.Builder(i18n("warning.java_interpreted_mode"), i18n("message.warning"), MessageType.WARNING)
                     .ok(null)
                     .addCancel(i18n("button.do_not_show_again"), () ->
-                            state().getShownTips().put(JAVA_INTERPRETED_MODE_TIP, true))
+                            state().setShownTip(JAVA_INTERPRETED_MODE_TIP, true))
                     .build());
         }
 
@@ -384,11 +410,11 @@ public final class Controllers {
             Controllers.dialog(new MessageDialogPane.Builder(i18n("warning.software_rendering"), i18n("message.warning"), MessageType.WARNING)
                     .ok(null)
                     .addCancel(i18n("button.do_not_show_again"), () ->
-                            state().getShownTips().put(SOFTWARE_RENDERING, true))
+                            state().setShownTip(SOFTWARE_RENDERING, true))
                     .build());
         }
 
-        if (SettingsManager.userState().agreementVersionProperty().get() < 1) {
+        if (SettingsApplication.userState().getAgreementVersion() < 1) {
             JFXDialogLayout agreementPane = new JFXDialogLayout();
             agreementPane.setHeading(new Label(i18n("launcher.agreement")));
             agreementPane.setBody(new Label(i18n("launcher.agreement.hint")));
@@ -398,7 +424,7 @@ public final class Controllers {
             yesButton.getStyleClass().add("dialog-accept");
             yesButton.setOnAction(e -> {
                 UserState userState = userState();
-                userState.agreementVersionProperty().set(1);
+                userState.setAgreementVersion(1);
                 agreementPane.fireEvent(new DialogCloseEvent());
             });
             JFXButton noButton = new JFXButton(i18n("launcher.agreement.decline"));
@@ -426,7 +452,7 @@ public final class Controllers {
                 break aprilFools;
             }
 
-            Runnable updateShowTips = () -> state().getShownTips().put(APRIL_FOOLS, currentYear);
+            Runnable updateShowTips = () -> state().setShownTip(APRIL_FOOLS, currentYear);
 
             Controllers.confirmWithCountdown(i18n("launcher.april_fools.switch_lzh"), null, 10,
                     MessageType.QUESTION, () -> {
@@ -460,34 +486,12 @@ public final class Controllers {
 
     /// Installs the package found by [Metadata#findBundledModpackFile()] asynchronously, if present.
     ///
-    /// Shows progress without a cancel action and attempts to delete the package after success.
-    /// Failures are logged; a retained package may be retried at the next startup.
-    private static void tryInstallBundledModpack(HMCLGameRepository repository) {
-        @Nullable Path modpackFile = Metadata.findBundledModpackFile();
-        if (modpackFile == null) {
-            return;
+    /// Shows progress without a cancel action; installation and cleanup are owned by [ModpackApplication].
+    private static void tryInstallBundledModpack(ManagedGameRepository repository) {
+        @Nullable Task<?> installTask = ModpackApplication.getInstallBundledModpackTask(repository);
+        if (installTask != null) {
+            Controllers.taskDialog(installTask, i18n("modpack.installing"), TaskCancellationAction.NO_CANCEL);
         }
-
-        LOG.info("Found bundled modpack at " + modpackFile + "; starting automatic install");
-
-        Controllers.taskDialog(
-                Task.composeAsync(Schedulers.io(), () -> {
-                            Modpack modpack = ModpackApplication.readModpackManifest(modpackFile);
-                            return ModpackApplication.getInstallTask(
-                                    repository, modpackFile, new GameInstanceID(modpack.getName()), modpack, null);
-                        })
-                        .whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
-                            if (exception != null) {
-                                LOG.warning("Failed to install bundled modpack", exception);
-                                return;
-                            }
-                            try {
-                                Files.deleteIfExists(modpackFile);
-                            } catch (IOException e) {
-                                LOG.warning("Failed to delete bundled modpack: " + modpackFile, e);
-                            }
-                        }), i18n("modpack.installing"), TaskCancellationAction.NO_CANCEL
-        );
     }
 
     /// Shows the content in the main-window dialog stack without waiting for it to close.

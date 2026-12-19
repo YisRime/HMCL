@@ -4,14 +4,12 @@ package org.jackhuang.hmcl.game;
 
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
-import javafx.application.Platform;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.ReadOnlyObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
@@ -21,7 +19,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.util.*;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
@@ -29,6 +26,7 @@ import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
+/// Maintains sealed repository snapshots and exclusive drafts without a presentation-thread dependency.
 @NotNullByDefault
 public abstract class DefaultGameRepository implements GameRepository {
 
@@ -76,8 +74,8 @@ public abstract class DefaultGameRepository implements GameRepository {
                 && Files.exists(bin.resolve("lwjgl_util.jar"));
     }
 
-    /// Published snapshot, always updated on the JavaFX application thread when the toolkit is live.
-    private final ObjectProperty<DefaultGameRepositorySnapshot> snapshot;
+    /// Sole holder of the sealed published snapshot, visible to readers on every thread.
+    private final MutableState<DefaultGameRepositorySnapshot> snapshot;
 
     /// Atomically holds the repository's sole open draft, or `null` when no draft is active.
     private final AtomicReference<@Nullable DefaultGameRepositoryDraft> activeDraft = new AtomicReference<>();
@@ -91,7 +89,7 @@ public abstract class DefaultGameRepository implements GameRepository {
     public DefaultGameRepository(Path baseDirectory) {
         DefaultGameRepositorySnapshot initial = createSnapshot(createLayout(baseDirectory));
         initial.seal();
-        this.snapshot = new SimpleObjectProperty<>(initial);
+        this.snapshot = new MutableState<>(initial);
     }
 
     /// Creates the repository layout rooted at the given directory.
@@ -129,32 +127,27 @@ public abstract class DefaultGameRepository implements GameRepository {
         return snapshot.get();
     }
 
-    /// Returns a read-only view of the current published snapshot for JavaFX bindings.
+    /// Returns read-only snapshot state whose changes are delivered on the publishing thread.
     ///
-    /// The property is the sole holder of the published snapshot. Updates are applied on the JavaFX
-    /// application thread so listeners may safely touch the scene graph.
-    ///
-    /// @return the observable snapshot property
-    public ReadOnlyObjectProperty<? extends DefaultGameRepositorySnapshot> snapshotProperty() {
-        return snapshot;
+    /// Presentation adapters own thread dispatch and may coalesce intermediate snapshots.
+    public State<? extends DefaultGameRepositorySnapshot> snapshotState() {
+        return snapshot.view();
     }
 
-    /// Seals `newSnapshot` if needed and publishes it as the current repository snapshot.
+    /// Seals and publishes a successor snapshot after its filesystem changes have succeeded.
     ///
-    /// This is the low-level publication mechanism for draft commit, refresh, and layout
-    /// replacement. Other repository writes must use [#openDraft()].
+    /// Publication commits the value before returning and does not wait for presentation work.
+    /// Observer failures are logged rather than rolling back files after their snapshot is visible.
+    /// Draft commits, refresh and layout replacement use this internal publication path.
     ///
-    /// When the JavaFX toolkit is running, the property is updated on the JavaFX application thread
-    /// (blocking the caller if publish happens off the FX thread) so that listeners run on FX and
-    /// [#getSnapshot()] observes the new value before this method returns.
-    ///
-    /// @param newSnapshot the snapshot to publish; must not already be visible as [#getSnapshot()]
-    ///                    unless it is a freshly built replacement
+    /// @param newSnapshot the unpublished replacement snapshot
     protected void publishSnapshot(DefaultGameRepositorySnapshot newSnapshot) {
         newSnapshot.seal();
-        runOnFxThreadAndWait(() -> {
+        try {
             snapshot.set(newSnapshot);
-        });
+        } catch (RuntimeException exception) {
+            LOG.warning("Repository snapshot listener failed after publication", exception);
+        }
     }
 
     /// Publishes the immutable successor snapshot of the repository's active draft.
@@ -186,47 +179,6 @@ public abstract class DefaultGameRepository implements GameRepository {
     void releaseDraft(DefaultGameRepositoryDraft draft) {
         if (!activeDraft.compareAndSet(draft, null)) {
             throw new IllegalStateException("Draft is not the active repository draft");
-        }
-    }
-
-    /// Runs an action on the JavaFX application thread and waits for its completion.
-    ///
-    /// The action runs on the calling thread when the JavaFX toolkit has not been initialized.
-    /// Interruptions are restored after a queued JavaFX action completes.
-    ///
-    /// @param action the action to run
-    private static void runOnFxThreadAndWait(Runnable action) {
-        if (Platform.isFxApplicationThread()) {
-            action.run();
-            return;
-        }
-
-        CountDownLatch completed = new CountDownLatch(1);
-        try {
-            Platform.runLater(() -> {
-                try {
-                    action.run();
-                } finally {
-                    completed.countDown();
-                }
-            });
-        } catch (IllegalStateException ignored) {
-            // JavaFX toolkit is not initialized (for example in headless unit tests).
-            action.run();
-            return;
-        }
-
-        boolean interrupted = false;
-        while (true) {
-            try {
-                completed.await();
-                break;
-            } catch (InterruptedException e) {
-                interrupted = true;
-            }
-        }
-        if (interrupted) {
-            Thread.currentThread().interrupt();
         }
     }
 

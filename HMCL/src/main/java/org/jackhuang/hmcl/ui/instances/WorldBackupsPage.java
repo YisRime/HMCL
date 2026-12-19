@@ -14,9 +14,11 @@ import javafx.scene.control.SkinBase;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
+import org.jackhuang.hmcl.application.WorldApplication;
 import org.jackhuang.hmcl.game.World;
 import org.jackhuang.hmcl.game.WorldLockedException;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.construct.ImageContainer;
@@ -24,20 +26,14 @@ import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.construct.TwoLineListItem;
 import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jetbrains.annotations.NotNull;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
-import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.Comparator;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.util.StringUtils.parseColorEscapes;
 import static org.jackhuang.hmcl.util.i18n.I18n.formatDateTime;
@@ -48,19 +44,14 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
  * @author Glavo
  */
 public final class WorldBackupsPage extends ListPaneBase<WorldBackupsPage.BackupInfo> implements WorldManagePage.WorldRefreshable {
-    static final DateTimeFormatter TIME_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd_HH-mm-ss");
-
     private final World world;
     private final Path backupsDir;
     private final BooleanProperty readOnly;
-    private final Pattern backupFileNamePattern;
 
     public WorldBackupsPage(WorldManagePage worldManagePage) {
         this.world = worldManagePage.getWorld();
         this.backupsDir = worldManagePage.getBackupsDir();
         this.readOnly = worldManagePage.readOnlyProperty();
-        this.backupFileNamePattern = Pattern.compile("(?<datetime>[0-9]{4}-[0-9]{2}-[0-9]{2}_[0-9]{2}-[0-9]{2}-[0-9]{2})_" + Pattern.quote(world.getFileName()) + "( (?<count>[0-9]+))?\\.zip");
-
         refresh();
 
         StackPane placeholderContainer = new StackPane();
@@ -87,38 +78,9 @@ public final class WorldBackupsPage extends ListPaneBase<WorldBackupsPage.Backup
 
     public void refresh() {
         setLoading(true);
-        Task.supplyAsync(() -> {
-            if (Files.isDirectory(backupsDir)) {
-                try (Stream<Path> paths = Files.list(backupsDir)) {
-                    ArrayList<BackupInfo> result = new ArrayList<>();
-
-                    paths.forEach(path -> {
-                        if (Files.isRegularFile(path)) {
-                            try {
-                                Matcher matcher = backupFileNamePattern.matcher(path.getFileName().toString());
-                                if (matcher.matches()) {
-                                    LocalDateTime time = LocalDateTime.parse(matcher.group("datetime"), TIME_FORMATTER);
-                                    int count = 0;
-
-                                    if (matcher.group("count") != null) {
-                                        count = Integer.parseInt(matcher.group("count"));
-                                    }
-
-                                    result.add(new BackupInfo(path, new World(path), time, count));
-                                }
-                            } catch (Throwable e) {
-                                LOG.warning("Failed to load backup file " + path, e);
-                            }
-                        }
-                    });
-
-                    result.sort(Comparator.naturalOrder());
-                    return result;
-                }
-            } else {
-                return new ArrayList<BackupInfo>();
-            }
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        Task.supplyAsync(() -> WorldApplication.listBackups(world, backupsDir).stream()
+                .map(backup -> new BackupInfo(backup.file(), backup.world(), backup.time(), backup.count()))
+                .toList()).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             this.setLoading(false);
             if (exception == null) {
                 getItems().setAll(result);
@@ -129,21 +91,9 @@ public final class WorldBackupsPage extends ListPaneBase<WorldBackupsPage.Backup
     }
 
     void createBackup() {
-        Controllers.taskDialog(new WorldBackupTask(world, backupsDir, false).setName(i18n("world.backup.processing")).thenApplyAsync(path -> {
-            Matcher matcher = backupFileNamePattern.matcher(path.getFileName().toString());
-            if (!matcher.matches()) {
-                throw new AssertionError("Wrong backup file name" + path);
-            }
-
-            LocalDateTime time = LocalDateTime.parse(matcher.group("datetime"), TIME_FORMATTER);
-            int count = 0;
-
-            if (matcher.group("count") != null) {
-                count = Integer.parseInt(matcher.group("count"));
-            }
-
-            return Pair.pair(path, new BackupInfo(path, new World(path), time, count));
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        Controllers.taskDialog(WorldApplication.createBackupTask(world, backupsDir, false).setName(i18n("world.backup.processing")).thenApplyAsync(backup ->
+                Pair.pair(backup.file(), new BackupInfo(backup.file(), backup.world(), backup.time(), backup.count()))
+        ).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (exception == null) {
                 WorldBackupsPage.this.getItems().add(result.getValue());
                 WorldBackupsPage.this.getItems().sort(Comparator.naturalOrder());
@@ -189,7 +139,7 @@ public final class WorldBackupsPage extends ListPaneBase<WorldBackupsPage.Backup
 
         void onDelete() {
             WorldBackupsPage.this.getItems().remove(this);
-            Task.runAsync(() -> Files.delete(file)).start();
+            Task.runAsync(() -> WorldApplication.deleteBackup(file)).start();
         }
 
         @Override
@@ -201,6 +151,7 @@ public final class WorldBackupsPage extends ListPaneBase<WorldBackupsPage.Backup
 
     private static final class BackupInfoSkin extends SkinBase<BackupInfo> {
 
+        /// Displays backup details and attaches asynchronous world icon decoding.
         BackupInfoSkin(BackupInfo skinnable) {
             super(skinnable);
 
@@ -218,7 +169,7 @@ public final class WorldBackupsPage extends ListPaneBase<WorldBackupsPage.Backup
 
                 var imageView = new ImageContainer(32);
                 left.getChildren().add(imageView);
-                imageView.setImage(world.getIcon() == null ? FXUtils.newBuiltinImage("/assets/img/unknown_server.png") : world.getIcon());
+                WorldIcons.attach(world, imageView.imageProperty());
             }
 
             {

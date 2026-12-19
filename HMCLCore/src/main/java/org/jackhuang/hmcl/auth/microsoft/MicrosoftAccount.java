@@ -3,14 +3,13 @@
 package org.jackhuang.hmcl.auth.microsoft;
 
 import com.google.gson.JsonObject;
-import javafx.beans.binding.ObjectBinding;
 import org.jackhuang.hmcl.auth.*;
-import org.jackhuang.hmcl.auth.yggdrasil.CompleteGameProfile;
 import org.jackhuang.hmcl.auth.yggdrasil.Texture;
 import org.jackhuang.hmcl.auth.yggdrasil.TextureType;
 import org.jackhuang.hmcl.auth.yggdrasil.YggdrasilService;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
+import org.jackhuang.hmcl.util.state.State;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.nio.file.Path;
 import java.util.Map;
@@ -55,14 +54,9 @@ public final class MicrosoftAccount extends OAuthAccount {
         addProfilePropertiesListener();
     }
 
-    @SuppressWarnings("FieldCanBeLocal")
-    private ObjectBinding<Optional<CompleteGameProfile>> profilePropertiesBinding;
+    /// Observes cached profile updates without issuing a query or retaining this account in the service cache.
     private void addProfilePropertiesListener() {
-        // binding() is thread-safe
-        // hold the binding so that it won't be garbage-collected
-        profilePropertiesBinding = service.getProfileRepository().binding(profileID, true);
-        // and it's safe to add a listener to an ObjectBinding which does not have any listener attached before (maybe tricky)
-        profilePropertiesBinding.addListener((a, b, c) -> this.invalidate());
+        invalidateWhenChanged(service.getProfileRepository().state(profileID, true));
     }
 
     @Override
@@ -155,12 +149,13 @@ public final class MicrosoftAccount extends OAuthAccount {
         return service;
     }
 
+    /// Returns immutable texture metadata derived from asynchronously refreshed profile data.
     @Override
-    public ObjectBinding<Optional<Map<TextureType, Texture>>> getTextures() {
-        return BindingMapping.of(service.getProfileRepository().binding(getProfileID()))
+    public State<Optional<@Unmodifiable Map<TextureType, Texture>>> getTextures() {
+        return service.getProfileRepository().state(getProfileID())
                 .map(profile -> profile.flatMap(it -> {
                     try {
-                        return YggdrasilService.getTextures(it);
+                        return YggdrasilService.getTextures(it).map(Map::copyOf);
                     } catch (ServerResponseMalformedException e) {
                         LOG.warning("Failed to parse texture payload", e);
                         return Optional.empty();

@@ -8,6 +8,7 @@ import org.jackhuang.hmcl.addon.mod.ModManager;
 import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
 import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
 import org.jackhuang.hmcl.game.DefaultGameInstance;
+import org.jackhuang.hmcl.game.GameInstance;
 import org.jackhuang.hmcl.game.GameComponentAnalyzer;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.modpack.ModAdviser;
@@ -35,7 +36,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 @NotNullByDefault
 public class ModrinthModpackExportTask extends Task<Void> {
     /// The fixed instance snapshot exported by this task.
-    private final DefaultGameInstance instance;
+    private final GameInstance instance;
 
     /// The mod manager associated with the exported instance.
     private final ModManager modManager;
@@ -52,8 +53,18 @@ public class ModrinthModpackExportTask extends Task<Void> {
     /// @param info        the export configuration
     /// @param modpackFile the archive to write
     public ModrinthModpackExportTask(DefaultGameInstance instance, ModpackExportInfo info, Path modpackFile) {
+        this((GameInstance) instance, instance.getModManager(), info, modpackFile);
+    }
+
+    /// Creates a Modrinth modpack export task with an explicit mod manager.
+    ///
+    /// @param instance    the registered instance snapshot to export
+    /// @param modManager  the mod manager associated with the instance
+    /// @param info        the export configuration
+    /// @param modpackFile the archive to write
+    public ModrinthModpackExportTask(GameInstance instance, ModManager modManager, ModpackExportInfo info, Path modpackFile) {
         this.instance = instance;
-        this.modManager = instance.getModManager();
+        this.modManager = modManager;
         this.info = info.validate();
         this.modpackFile = modpackFile;
 

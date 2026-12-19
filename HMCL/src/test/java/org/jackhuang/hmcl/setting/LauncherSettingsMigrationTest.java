@@ -10,7 +10,6 @@ import org.glavo.uuid.UUIDs;
 import org.jackhuang.hmcl.auth.AccountID;
 import org.jackhuang.hmcl.theme.BuiltinBackground;
 import org.jackhuang.hmcl.theme.NetworkBackgroundImageCachePolicy;
-import org.jackhuang.hmcl.theme.ThemeColor;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.junit.jupiter.api.Test;
@@ -119,7 +118,7 @@ public final class LauncherSettingsMigrationTest {
             assertFalse(serialized.has("theme"));
             assertFalse(serialized.has("titleTransparent"));
             assertEquals("dark", launcherSettings.themeBrightnessModeProperty().get());
-            assertEquals(ThemeColor.of("#336699"), launcherSettings.customThemeColorProperty().get());
+            assertEquals("#336699", launcherSettings.customThemeColorProperty().get());
             assertEquals(ThemeColorType.CUSTOM, launcherSettings.themeColorTypeProperty().get());
             assertTrue(launcherSettings.titleBarTransparentProperty().get());
             assertTrue(launcherSettings.windowTransparentProperty().get());

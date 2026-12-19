@@ -4,16 +4,12 @@ package org.jackhuang.hmcl.ui.download;
 
 import javafx.scene.Node;
 import org.jackhuang.hmcl.download.*;
-import org.jackhuang.hmcl.download.game.GameAssetIndexDownloadTask;
-import org.jackhuang.hmcl.download.game.GameRemoteVersion;
 import org.jackhuang.hmcl.download.game.LibraryDownloadException;
 import org.jackhuang.hmcl.game.GameComponentType;
-import org.jackhuang.hmcl.game.GameInstanceManifest;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.setting.DownloadProviders;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.application.DownloadApplication.DownloadVersion;
 import org.jackhuang.hmcl.task.DownloadException;
-import org.jackhuang.hmcl.task.Task;
-import org.jackhuang.hmcl.task.TaskStage;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.wizard.WizardController;
@@ -27,25 +23,22 @@ import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
 import java.net.SocketTimeoutException;
-import java.util.ArrayList;
 import java.util.concurrent.CancellationException;
 import java.util.zip.ZipException;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public final class UpdateInstallerWizardProvider implements WizardProvider {
-    private final HMCLGameInstance gameInstance;
-    private final DefaultDependencyManager dependencyManager;
+    private final ManagedGameInstance gameInstance;
     private final GameComponentType componentType;
     private final String oldLibraryVersion;
-    private final DownloadProvider downloadProvider;
+    private final DownloadSource downloadProvider;
 
-    public UpdateInstallerWizardProvider(@NotNull HMCLGameInstance gameInstance, @NotNull GameComponentType componentType, @Nullable String oldLibraryVersion) {
+    public UpdateInstallerWizardProvider(@NotNull ManagedGameInstance gameInstance, @NotNull GameComponentType componentType, @Nullable String oldLibraryVersion) {
         this.gameInstance = gameInstance;
         this.componentType = componentType;
         this.oldLibraryVersion = oldLibraryVersion;
-        this.downloadProvider = DownloadProviders.getDownloadProvider();
-        this.dependencyManager = gameInstance.getRepository().getDependency(downloadProvider);
+        this.downloadProvider = DownloadApplication.getDownloadSource();
     }
 
     @Override
@@ -59,33 +52,7 @@ public final class UpdateInstallerWizardProvider implements WizardProvider {
         settings.put("success_message", i18n("install.success"));
         settings.put(FailureCallback.KEY, (settings1, exception, next) -> alertFailureMessage(exception, next));
 
-        var hints = new ArrayList<TaskStage.Hint>();
-        for (Object value : settings.asStringMap().values()) {
-            if (value instanceof ComponentRemoteVersion remoteVersion) {
-                hints.add(new TaskStage.Hint(InstallStage.LIBRARIES));
-
-                hints.add(new TaskStage.Hint(new InstallStage.Component(
-                        remoteVersion.getComponentType(), remoteVersion.getSelfVersion())));
-                if (remoteVersion.getComponentType() == GameComponentType.GAME) {
-                    hints.add(new TaskStage.Hint(InstallStage.ASSETS));
-                }
-            }
-        }
-
-        return dependencyManager.updateInstanceAsync(gameInstance.getId(), publishedInstance -> {
-            Task<GameInstanceManifest> update = Task.supplyAsync(publishedInstance::getManifest);
-            for (Object value : settings.asStringMap().values()) {
-                if (value instanceof ComponentRemoteVersion remoteVersion) {
-                    update = update.thenComposeAsync(manifest ->
-                            dependencyManager.installComponentRemoteAsync(publishedInstance, manifest, remoteVersion));
-                } else if (value instanceof RemoveComponentAction removeComponentAction) {
-                    update = update.thenApplyAsync(manifest ->
-                            manifest.removeComponent(removeComponentAction.componentType));
-
-                }
-            }
-            return update;
-        }).withStageHints(hints);
+        return DownloadApplication.updateInstance(gameInstance, downloadProvider, settings.asStringMap());
     }
 
     @Override
@@ -96,10 +63,10 @@ public final class UpdateInstallerWizardProvider implements WizardProvider {
                     if (oldLibraryVersion == null) {
                         controller.onFinish();
                     } else if (componentType == GameComponentType.GAME) {
-                        GameVersionNumber newGameVersion = ((GameRemoteVersion) settings.get(componentType.getPatchId())).getGameVersion();
+                        GameVersionNumber newGameVersion = ((DownloadVersion) settings.get(componentType.getPatchId())).gameVersion();
                         controller.onNext(new AdditionalInstallersPage(gameInstance, newGameVersion, controller, downloadProvider));
                     } else {
-                        Controllers.confirm(i18n("install.change_version.confirm", i18n("install.installer." + componentType.getPatchId()), oldLibraryVersion, ((ComponentRemoteVersion) settings.get(componentType.getPatchId())).getSelfVersion()),
+                        Controllers.confirm(i18n("install.change_version.confirm", i18n("install.installer." + componentType.getPatchId()), oldLibraryVersion, ((DownloadVersion) settings.get(componentType.getPatchId())).selfVersion()),
                                 i18n("install.change_version"), controller::onFinish, () -> {});
                     }
                 });
@@ -157,11 +124,11 @@ public final class UpdateInstallerWizardProvider implements WizardProvider {
                 default ->
                     Controllers.dialog(i18n("install.failed.optifine_conflict"), i18n("install.failed"), MessageDialogPane.MessageType.ERROR, next);
             }
-        } else if (exception instanceof DefaultDependencyManager.UnsupportedLibraryInstallerException) {
+        } else if (DownloadApplication.isUnsupportedLibraryInstaller(exception)) {
             Controllers.dialog(i18n("install.failed.install_online"), i18n("install.failed"), MessageDialogPane.MessageType.ERROR, next);
         } else if (exception instanceof ArtifactMalformedException || exception instanceof ZipException) {
             Controllers.dialog(i18n("install.failed.malformed"), i18n("install.failed"), MessageDialogPane.MessageType.ERROR, next);
-        } else if (exception instanceof GameAssetIndexDownloadTask.GameAssetIndexMalformedException) {
+        } else if (DownloadApplication.isAssetIndexMalformed(exception)) {
             Controllers.dialog(i18n("assets.index.malformed"), i18n("install.failed"), MessageDialogPane.MessageType.ERROR, next);
         } else if (exception instanceof VersionMismatchException e) {
             Controllers.dialog(i18n("install.failed.version_mismatch", e.getExpect(), e.getActual()), i18n("install.failed"), MessageDialogPane.MessageType.ERROR, next);
@@ -170,8 +137,5 @@ public final class UpdateInstallerWizardProvider implements WizardProvider {
         } else {
             Controllers.dialog(StringUtils.getStackTrace(exception), i18n("install.failed"), MessageDialogPane.MessageType.ERROR, next);
         }
-    }
-
-    public record RemoveComponentAction(GameComponentType componentType) {
     }
 }

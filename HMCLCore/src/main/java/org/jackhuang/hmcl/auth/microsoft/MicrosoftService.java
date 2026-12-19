@@ -20,7 +20,7 @@ import org.jackhuang.hmcl.auth.yggdrasil.TextureType;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.gson.*;
 import org.jackhuang.hmcl.util.io.*;
-import org.jackhuang.hmcl.util.javafx.ObservableOptionalCache;
+import org.jackhuang.hmcl.util.cache.AsyncOptionalCache;
 
 import java.io.IOException;
 import java.io.InputStream;
@@ -45,17 +45,19 @@ public class MicrosoftService {
 
     private final OAuth.Callback callback;
 
-    private final ObservableOptionalCache<UUID, CompleteGameProfile, AuthenticationException> profileRepository;
+    /// Shared neutral state for asynchronously loaded complete profiles.
+    private final AsyncOptionalCache<UUID, CompleteGameProfile, AuthenticationException> profileRepository;
 
     public MicrosoftService(OAuth.Callback callback) {
         this.callback = requireNonNull(callback);
-        this.profileRepository = new ObservableOptionalCache<>(uuid -> {
+        this.profileRepository = new AsyncOptionalCache<>(uuid -> {
             LOG.info("Fetching properties of " + uuid);
             return getCompleteGameProfile(uuid);
         }, (uuid, e) -> LOG.warning("Failed to fetch properties of " + uuid, e), POOL);
     }
 
-    public ObservableOptionalCache<UUID, CompleteGameProfile, AuthenticationException> getProfileRepository() {
+    /// Returns the profile cache without prescribing a UI framework or callback thread.
+    public AsyncOptionalCache<UUID, CompleteGameProfile, AuthenticationException> getProfileRepository() {
         return profileRepository;
     }
 

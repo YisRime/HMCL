@@ -18,16 +18,14 @@ import javafx.scene.control.ListCell;
 import javafx.scene.control.ProgressIndicator;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.StackPane;
-import org.jackhuang.hmcl.download.InstallStage;
-import org.jackhuang.hmcl.download.game.GameInstallTask;
-import org.jackhuang.hmcl.game.GameComponentType;
+import org.jackhuang.hmcl.application.DownloadApplication;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.task.TaskListener;
 import org.jackhuang.hmcl.task.TaskStage;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
-import org.jackhuang.hmcl.util.FXThread;
+import org.jackhuang.hmcl.ui.FXThread;
 import org.jackhuang.hmcl.util.InvocationDispatcher;
 import org.jackhuang.hmcl.util.ProgressThrottle;
 import org.jackhuang.hmcl.util.i18n.I18n;
@@ -184,8 +182,7 @@ public final class TaskListPane extends StackPane {
                     return;
 
                 @Nullable TaskStage stage = task.getInheritedStage();
-                if (task instanceof GameInstallTask && stage instanceof InstallStage.Component component
-                        && component.type() == GameComponentType.GAME)
+                if (DownloadApplication.isRedundantGameInstallStage(task, stage))
                     return;
 
                 TaskRowUpdate pending = new TaskRowUpdate(task, stage);

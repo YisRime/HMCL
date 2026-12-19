@@ -16,7 +16,7 @@ import org.jackhuang.hmcl.util.gson.ValidationTypeAdapterFactory;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.HttpMultipartRequest;
 import org.jackhuang.hmcl.util.io.NetworkUtils;
-import org.jackhuang.hmcl.util.javafx.ObservableOptionalCache;
+import org.jackhuang.hmcl.util.cache.AsyncOptionalCache;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -40,11 +40,12 @@ public class YggdrasilService {
     private static final ThreadPoolExecutor POOL = threadPool("YggdrasilProfileProperties", true, 2, 10, TimeUnit.SECONDS);
 
     private final YggdrasilProvider provider;
-    private final ObservableOptionalCache<UUID, CompleteGameProfile, AuthenticationException> profileRepository;
+    /// Shared neutral state for asynchronously loaded complete profiles.
+    private final AsyncOptionalCache<UUID, CompleteGameProfile, AuthenticationException> profileRepository;
 
     public YggdrasilService(YggdrasilProvider provider) {
         this.provider = provider;
-        this.profileRepository = new ObservableOptionalCache<>(
+        this.profileRepository = new AsyncOptionalCache<>(
                 uuid -> {
                     LOG.info("Fetching properties of " + uuid + " from " + provider);
                     return getCompleteGameProfile(uuid);
@@ -53,7 +54,8 @@ public class YggdrasilService {
                 POOL);
     }
 
-    public ObservableOptionalCache<UUID, CompleteGameProfile, AuthenticationException> getProfileRepository() {
+    /// Returns the profile cache without prescribing a UI framework or callback thread.
+    public AsyncOptionalCache<UUID, CompleteGameProfile, AuthenticationException> getProfileRepository() {
         return profileRepository;
     }
 

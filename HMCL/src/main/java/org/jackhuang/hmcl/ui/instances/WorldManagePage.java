@@ -5,7 +5,8 @@ package org.jackhuang.hmcl.ui.instances;
 import com.jfoenix.controls.JFXPopup;
 import javafx.application.Platform;
 import javafx.beans.property.*;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.WorldApplication;
 import org.jackhuang.hmcl.game.World;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -14,7 +15,6 @@ import org.jackhuang.hmcl.ui.animation.TransitionPane;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.decorator.DecoratorAnimatedPage;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
-import org.jackhuang.hmcl.util.ChunkBaseApp;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jetbrains.annotations.Nullable;
 
@@ -30,7 +30,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
 
     private final World world;
     private final Path backupsDir;
-    private final HMCLGameInstance gameInstance;
+    private final ManagedGameInstance gameInstance;
     private final boolean supportQuickPlay;
     /// The active world lock, or null when the world is read-only.
     private @Nullable FileChannel sessionLockChannel;
@@ -51,7 +51,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
     private final TabItem<DataPackListPage> dataPackTab;
 
     /// Loads world metadata and creates its tabs and sidebar actions.
-    public WorldManagePage(World world, HMCLGameInstance gameInstance) {
+    public WorldManagePage(World world, ManagedGameInstance gameInstance) {
         this.world = world;
         this.gameInstance = gameInstance;
         this.backupsDir = gameInstance.getBackupsDirectory();
@@ -59,7 +59,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
         updateSessionLockChannel();
 
         try {
-            this.world.reloadWorldData();
+            WorldApplication.reloadWorldData(this.world);
         } catch (IOException e) {
             LOG.warning("Can not load world data of world: " + this.world.getFile(), e);
             this.addEventHandler(Navigator.NavigationEvent.NAVIGATED, event -> closePageForLoadingFail());
@@ -71,7 +71,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
 
         this.state = new SimpleObjectProperty<>(new State(i18n("world.manage.title", StringUtils.parseColorEscapes(world.getWorldName())), null, true, true, true));
 
-        supportQuickPlay = World.supportQuickPlay(gameInstance.getVersion());
+        supportQuickPlay = WorldApplication.supportsQuickPlay(gameInstance.getVersion());
 
         this.addEventHandler(Navigator.NavigationEvent.EXITED, this::onExited);
         this.addEventHandler(Navigator.NavigationEvent.NAVIGATED, this::onNavigated);
@@ -86,7 +86,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
     public void refresh() {
         updateSessionLockChannel();
         try {
-            world.reloadWorldData();
+            WorldApplication.reloadWorldData(world);
         } catch (IOException e) {
             LOG.warning("Can not load world data of world: " + world.getFile(), e);
             closePageForLoadingFail();
@@ -109,7 +109,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
 
     private void updateSessionLockChannel() {
         if (sessionLockChannel == null || !sessionLockChannel.isOpen()) {
-            sessionLockChannel = WorldManageUIUtils.getSessionLockChannel(world);
+            sessionLockChannel = WorldApplication.lock(world);
             readOnly.set(sessionLockChannel == null);
         }
     }
@@ -123,7 +123,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
 
     public void onExited(Navigator.NavigationEvent event) {
         try {
-            WorldManageUIUtils.closeSessionLockChannel(world, sessionLockChannel);
+            WorldApplication.closeLock(world, sessionLockChannel);
         } catch (IOException ignored) {
         }
     }
@@ -175,7 +175,7 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
         getSidebar().addNavigationDrawerTab(tabController, worldInfoTab, i18n("world.info"), SVG.INFO, SVG.INFO_FILL)
                 .addNavigationDrawerTab(tabController, worldBackupsTab, i18n("world.backup"), SVG.ARCHIVE, SVG.ARCHIVE_FILL);
 
-        if (world.supportDataPacks()) {
+        if (WorldApplication.supportsDataPacks(world)) {
             tabController.getTabs().add(dataPackTab);
             getSidebar().addNavigationDrawerTab(tabController, dataPackTab, i18n("world.datapack"), SVG.EXTENSION, SVG.EXTENSION_FILL);
         }
@@ -189,20 +189,10 @@ public final class WorldManagePage extends DecoratorAnimatedPage implements Deco
                 toolbar.addNavigationDrawerItem(i18n("instance.launch"), SVG.ROCKET_LAUNCH, () -> launch(), advancedListItem -> advancedListItem.disableProperty().bind(readOnlyProperty()));
             }
 
-            if (ChunkBaseApp.isSupported(world)) {
+            if (!WorldApplication.chunkBaseTools(world).isEmpty()) {
                 PopupMenu chunkBasePopupMenu = new PopupMenu();
                 JFXPopup chunkBasePopup = new JFXPopup(chunkBasePopupMenu);
-
-                chunkBasePopupMenu.getContent().addAll(
-                        new IconedMenuItem(SVG.EXPLORE, i18n("world.chunkbase.seed_map"), () -> ChunkBaseApp.openSeedMap(world), chunkBasePopup),
-                        new IconedMenuItem(SVG.VISIBILITY, i18n("world.chunkbase.stronghold"), () -> ChunkBaseApp.openStrongholdFinder(world), chunkBasePopup),
-                        new IconedMenuItem(SVG.FORT, i18n("world.chunkbase.nether_fortress"), () -> ChunkBaseApp.openNetherFortressFinder(world), chunkBasePopup)
-                );
-
-                if (ChunkBaseApp.supportEndCity(world)) {
-                    chunkBasePopupMenu.getContent().add(
-                            new IconedMenuItem(SVG.LOCATION_CITY, i18n("world.chunkbase.end_city"), () -> ChunkBaseApp.openEndCityFinder(world), chunkBasePopup));
-                }
+                ChunkBaseMenuItems.addItems(chunkBasePopupMenu, world, chunkBasePopup);
 
                 toolbar.addNavigationDrawerItem(i18n("world.chunkbase"), SVG.EXPLORE, null, chunkBaseMenuItem ->
                         chunkBaseMenuItem.setOnAction(e ->

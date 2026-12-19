@@ -12,7 +12,7 @@ import org.jackhuang.hmcl.auth.yggdrasil.CompleteGameProfile;
 import org.jackhuang.hmcl.auth.yggdrasil.GameProfile;
 import org.jackhuang.hmcl.auth.yggdrasil.YggdrasilSession;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
-import org.jackhuang.hmcl.util.javafx.ObservableOptionalCache;
+import org.jackhuang.hmcl.util.cache.AsyncOptionalCache;
 
 import java.util.Map;
 import java.util.Objects;
@@ -78,7 +78,7 @@ public class AuthlibInjectorAccountFactory extends AccountFactory<AuthlibInjecto
                     profilePropertiesObject,
                     JsonUtils.mapTypeOf(String.class, String.class));
             GameProfile selected = session.getSelectedProfile();
-            ObservableOptionalCache<UUID, CompleteGameProfile, AuthenticationException> profileRepository =
+            AsyncOptionalCache<UUID, CompleteGameProfile, AuthenticationException> profileRepository =
                     server.getYggdrasilService().getProfileRepository();
             profileRepository.put(selected.getId(), new CompleteGameProfile(selected, properties));
             profileRepository.invalidate(selected.getId());

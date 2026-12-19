@@ -3,11 +3,6 @@
 package org.jackhuang.hmcl.addon.datapack;
 
 import com.google.gson.JsonParseException;
-import javafx.application.Platform;
-import javafx.beans.property.ReadOnlyBooleanProperty;
-import javafx.beans.property.ReadOnlyBooleanWrapper;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableList;
 import org.jackhuang.hmcl.addon.LocalAddonFile;
 import org.jackhuang.hmcl.addon.meta.PackMcMeta;
 import org.jackhuang.hmcl.image.ImageLoader;
@@ -17,7 +12,10 @@ import org.jackhuang.hmcl.util.io.CompressingUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.Unzipper;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.io.IOException;
 import java.nio.file.*;
@@ -27,12 +25,14 @@ import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
+/// Discovers, installs and manages the data packs stored in one world's data-pack directory.
 public class DataPack {
     private static final String DISABLED_EXT = "disabled";
     private static final String ZIP_EXT = "zip";
 
     private final Path path;
-    private final ObservableList<Pack> packs = FXCollections.observableArrayList();
+    /// Immutable snapshots of discovered packs, independent of UI collection implementations.
+    private final MutableState<@Unmodifiable List<Pack>> packs = new MutableState<>(List.of());
 
     public DataPack(Path path) {
         this.path = path;
@@ -42,8 +42,14 @@ public class DataPack {
         return path;
     }
 
-    public ObservableList<Pack> getPacks() {
-        return packs;
+    /// Returns the latest immutable snapshot of discovered packs.
+    public @Unmodifiable List<Pack> getPacks() {
+        return packs.get();
+    }
+
+    /// Reports replacement snapshots on the publishing thread; UI adapters choose their own dispatcher.
+    public State<@Unmodifiable List<Pack>> packsState() {
+        return packs.view();
     }
 
     public static void installPack(Path sourceDataPackPath, Path targetDataPackDirectory, GameVersionNumber gameVersionNumber) throws IOException {
@@ -144,6 +150,7 @@ public class DataPack {
         loadFromDir();
     }
 
+    /// Deletes a pack's files before removing it from the published snapshot.
     public void deletePack(Pack packToDelete) throws IOException {
         Path pathToDelete = packToDelete.path;
         if (Files.isDirectory(pathToDelete))
@@ -151,7 +158,7 @@ public class DataPack {
         else if (Files.isRegularFile(pathToDelete))
             Files.delete(pathToDelete);
 
-        Platform.runLater(() -> packs.removeIf(p -> p.getId().equals(packToDelete.getId())));
+        packs.update(current -> current.stream().filter(p -> !p.getId().equals(packToDelete.getId())).toList());
     }
 
     public void loadFromDir() {
@@ -162,17 +169,18 @@ public class DataPack {
         }
     }
 
+    /// Scans the directory and atomically publishes the sorted immutable result after the scan completes.
     private void loadFromDir(Path dir) throws IOException {
-        List<Pack> discoveredPacks;
+        @Unmodifiable List<Pack> discoveredPacks;
         try (Stream<Path> stream = Files.list(dir)) {
             discoveredPacks = stream
                     .parallel()
                     .map(this::loadSinglePackFromPath)
                     .flatMap(Optional::stream)
                     .sorted(Comparator.comparing(Pack::getId, String.CASE_INSENSITIVE_ORDER))
-                    .collect(Collectors.toList());
+                    .toList();
         }
-        Platform.runLater(() -> this.packs.setAll(discoveredPacks));
+        this.packs.set(discoveredPacks);
     }
 
     private Optional<Pack> loadSinglePackFromPath(Path path) {
@@ -229,15 +237,18 @@ public class DataPack {
         return Optional.empty();
     }
 
+    /// One directory or archive whose enabled state is changed by renaming its status file.
     public static class Pack {
         private Path path;
         private final boolean isDirectory;
         private Path statusFile;
-        private final ReadOnlyBooleanWrapper activeProperty;
+        /// Enabled state, changed only after a successful status-file rename.
+        private final MutableState<Boolean> activeState;
         private final String id;
         private final LocalAddonFile.Description description;
         private final DataPack parentDataPack;
 
+        /// Derives the initial enabled state from the existing directory metadata or archive suffix.
         public Pack(Path path, boolean isDirectory, String id, LocalAddonFile.Description description, DataPack parentDataPack) {
             this.path = path;
             this.isDirectory = isDirectory;
@@ -246,7 +257,7 @@ public class DataPack {
             this.parentDataPack = parentDataPack;
 
             this.statusFile = initializeStatusFile(path, isDirectory);
-            this.activeProperty = new ReadOnlyBooleanWrapper(this, "active", !FileUtils.getExtension(this.statusFile).equals(DISABLED_EXT));
+            this.activeState = new MutableState<>(!FileUtils.getExtension(this.statusFile).equals(DISABLED_EXT));
         }
 
         private Path initializeStatusFile(Path path, boolean isDirectory) {
@@ -269,14 +280,17 @@ public class DataPack {
             return parentDataPack;
         }
 
-        public ReadOnlyBooleanProperty activeProperty() {
-            return activeProperty.getReadOnlyProperty();
+        /// Returns read-only enabled state without requiring a UI toolkit.
+        public State<Boolean> activeState() {
+            return activeState.view();
         }
 
+        /// Returns whether this pack is currently enabled.
         public boolean isActive() {
-            return activeProperty.get();
+            return activeState.get();
         }
 
+        /// Renames the status file before publishing the new enabled state.
         public void setActive(boolean active) throws IOException {
             if (active == isActive())
                 return;
@@ -290,7 +304,7 @@ public class DataPack {
             if (!isDirectory)
                 path = newStatusFile;
 
-            activeProperty.set(active);
+            activeState.set(active);
         }
 
         public Path getPath() {

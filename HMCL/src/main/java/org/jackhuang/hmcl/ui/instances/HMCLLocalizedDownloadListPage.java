@@ -2,18 +2,14 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
-import javafx.beans.property.SimpleStringProperty;
-import javafx.beans.property.StringProperty;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.game.LocalizedRemoteAddonRepository;
-import org.jackhuang.hmcl.addon.RemoteAddonRepository;
-import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
-import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
+import org.jackhuang.hmcl.application.AddonApplication;
 import org.jackhuang.hmcl.util.i18n.I18n;
 
+import java.util.List;
 import java.util.MissingResourceException;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -41,53 +37,27 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
     }
 
     private HMCLLocalizedDownloadListPage(DownloadPage.DownloadCallback callback, boolean instanceSelection, RemoteAddon.Type type, boolean curseForge, boolean modrinth) {
-        super(type, new Repository(), callback, instanceSelection);
-        ((Repository) repository).downloadSource.bind(downloadSource);
+        super(type, AddonApplication.createSelectableSource(), callback, instanceSelection);
 
         supportChinese.set(true);
 
-        boolean supportedCurseForge = curseForge && CurseForgeRemoteAddonRepository.isAvailable();
-
-        downloadSources.setAll("addon.modrinth");
-        if (supportedCurseForge) {
-            downloadSources.add("addon.curseforge");
-        }
-
-        if ("curseforge".equalsIgnoreCase(settings().defaultAddonSourceProperty().get())) {
-            if (supportedCurseForge) {
-                downloadSource.set("addon.curseforge");
-            } else if (modrinth) {
-                downloadSource.set("addon.modrinth");
-            } else {
-                throw new AssertionError("Should not be here.");
-            }
-        } else {
-            if (modrinth) {
-                downloadSource.set("addon.modrinth");
-            } else if (supportedCurseForge) {
-                downloadSource.set("addon.curseforge");
-            } else {
-                throw new AssertionError("Should not be here.");
-            }
-        }
+        List<String> sources = AddonApplication.getAvailableSources(curseForge, modrinth);
+        downloadSources.setAll(sources.stream().map(HMCLLocalizedDownloadListPage::uiKey).toList());
+        String selected = AddonApplication.selectInitialSource(sources, settings().defaultAddonSourceProperty().get(), modrinth);
+        downloadSource.addListener((observable, oldValue, newValue) ->
+                AddonApplication.selectSource(repository, sourceId(newValue)));
+        AddonApplication.selectSource(repository, selected);
+        downloadSource.set(uiKey(selected));
     }
 
-    private static class Repository extends LocalizedRemoteAddonRepository {
+    /// Converts a source identifier to its localization key.
+    private static String uiKey(String sourceId) {
+        return AddonApplication.SOURCE_CURSEFORGE.equals(sourceId) ? "addon.curseforge" : "addon.modrinth";
+    }
 
-        public Repository() {
-        }
-
-        public final StringProperty downloadSource = new SimpleStringProperty();
-
-        @Override
-        protected RemoteAddonRepository getBackedRemoteModRepository() {
-            if ("addon.modrinth".equals(downloadSource.get())) {
-                return ModrinthRemoteAddonRepository.getInstance();
-            } else {
-                return CurseForgeRemoteAddonRepository.getInstance();
-            }
-        }
-
+    /// Converts a localization key to a stable source identifier.
+    private static String sourceId(String key) {
+        return "addon.curseforge".equals(key) ? AddonApplication.SOURCE_CURSEFORGE : AddonApplication.SOURCE_MODRINTH;
     }
 
     @Override
@@ -101,8 +71,8 @@ public final class HMCLLocalizedDownloadListPage extends DownloadListPage {
             return I18n.getResourceBundle().getString(key);
         } catch (MissingResourceException e) {
             LOG.warning("Cannot find key " + key + " in resource bundle");
-            if (self instanceof CurseForgeRemoteAddonRepository.Category curseCategory) {
-                return curseCategory.getName();
+            if (self instanceof AddonApplication.Category categoryObject) {
+                return categoryObject.displayName();
             }
             return category;
         }

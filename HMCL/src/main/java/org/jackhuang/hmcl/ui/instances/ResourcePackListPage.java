@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
 import com.jfoenix.controls.*;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -26,26 +28,24 @@ import javafx.scene.layout.Priority;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.addon.LocalAddonFile;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.addon.RemoteAddonRepository;
-import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
-import org.jackhuang.hmcl.addon.repository.ModrinthRemoteAddonRepository;
-import org.jackhuang.hmcl.addon.resourcepack.ResourcePackFile;
-import org.jackhuang.hmcl.addon.resourcepack.ResourcePackManager;
-import org.jackhuang.hmcl.addon.update.AddonCheckUpdatesTask;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.image.ImageLoaders;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.setting.SettingsManager;
+import org.jackhuang.hmcl.application.AddonApplication;
+import org.jackhuang.hmcl.application.ContentApplication;
+import org.jackhuang.hmcl.application.ContentApplication.ResourcePackCompatibility;
+import org.jackhuang.hmcl.application.ContentApplication.ResourcePackEntry;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.util.*;
-import org.jackhuang.hmcl.util.javafx.ItemPropertyAsyncCache;
+import org.jackhuang.hmcl.ui.binding.ItemPropertyAsyncCache;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
 
@@ -58,7 +58,6 @@ import java.util.function.Predicate;
 import java.util.stream.Stream;
 
 import static org.jackhuang.hmcl.ui.FXUtils.onEscPressed;
-import static org.jackhuang.hmcl.util.Pair.pair;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -86,19 +85,18 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
 
     private static final String TIP_KEY = "resourcePackWarning";
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
-    private @Nullable HMCLGameInstance gameInstance;
+    private @Nullable ManagedGameInstance gameInstance;
 
-    private Path resourcePackDirectory;
-    private ResourcePackManager resourcePackManager;
+    private @Nullable Path resourcePackDirectory;
 
     private final ReentrantLock lock = new ReentrantLock();
 
     /// Creates a resource-pack list that reloads when `instanceContext` changes.
     ///
     /// @param instanceContext the parent page's instance property
-    public ResourcePackListPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public ResourcePackListPage(ObservableValue<? extends InstanceReference> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
-        FXUtils.applyDragListener(this, ResourcePackFile::isFileResourcePack, this::addFiles);
+        FXUtils.applyDragListener(this, ContentApplication::isResourcePackFile, this::addFiles);
 
         listenerHolder.add(FXUtils.onWeakChangeAndOperate(instanceContext, current -> {
             if (current != null) {
@@ -114,7 +112,7 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
         return new ResourcePackCell(listView, this);
     }
 
-    private static @Nullable String getWarning(ResourcePackFile.Compatibility compatibility) {
+    private static @Nullable String getWarning(ResourcePackCompatibility compatibility) {
         return switch (compatibility) {
             case TOO_NEW -> i18n("resourcepack.warning.too_new");
             case TOO_OLD -> i18n("resourcepack.warning.too_old");
@@ -252,40 +250,39 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
         }
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
+    public void loadInstance(InstanceReference instance) {
         this.gameInstance = instance.instance();
         if (gameInstance == null) {
-            this.resourcePackManager = null;
             this.resourcePackDirectory = null;
             sourceItems.clear();
             return;
         }
 
-        this.resourcePackManager = gameInstance.getResourcePackManager();
-        this.resourcePackDirectory = this.resourcePackManager.getDirectory();
+        this.resourcePackDirectory = ContentApplication.getResourcePackDirectory(gameInstance);
 
         refresh();
     }
 
     public void refresh() {
-        if (resourcePackManager == null) return;
+        @Nullable ManagedGameInstance instance = gameInstance;
+        if (instance == null) return;
         setDisable(false);
         setLoading(true);
         Task.supplyAsync(Schedulers.io(), () -> {
             lock.lock();
             try {
-                if (!ResourcePackManager.isMcVersionSupported(resourcePackManager.getMinecraftVersion())) return null;
-                resourcePackManager.refresh();
-                return resourcePackManager.arePacksEnabled(resourcePackManager.getLocalFiles().stream())
-                        .map(ResourcePackInfoObject::new)
-                        .toList();
+                return ContentApplication.loadResourcePacks(instance);
+            } catch (IOException e) {
+                throw new java.io.UncheckedIOException(e);
             } finally {
                 lock.unlock();
             }
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (snapshot, exception) -> {
             if (exception == null) {
-                if (result != null) {
-                    sourceItems.setAll(result);
+                if (snapshot != null) {
+                    sourceItems.setAll(snapshot.packs().stream()
+                            .map(state -> new ResourcePackInfoObject(state.file(), state.enabled()))
+                            .toList());
                 } else { // Unsupported mc version
                     sourceItems.clear();
                     setDisable(true);
@@ -299,19 +296,20 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
     }
 
     public void addFiles(List<Path> files) {
-        if (resourcePackManager == null) return;
+        @Nullable ManagedGameInstance instance = gameInstance;
+        if (instance == null) return;
 
         List<Path> failures = new ArrayList<>();
         Task.runAsync(() -> {
             for (Path file : files) {
                 try {
-                    resourcePackManager.importResourcePack(file);
+                    ContentApplication.importResourcePack(instance, file);
                 } catch (Exception e) {
                     LOG.warning("Failed to add resource pack", e);
                     failures.add(file);
                 }
             }
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, failureCause) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (ignored, failureCause) -> {
             if (!failures.isEmpty()) {
                 StringBuilder failure = new StringBuilder(i18n("resourcepack.add.failed"));
                 for (Path file: failures) {
@@ -356,21 +354,23 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
     }
 
     private void setSelectedEnabled(List<ResourcePackInfoObject> selectedItems, boolean enabled) {
-        if (!Boolean.TRUE.equals(SettingsManager.state().getShownTips().get(TIP_KEY)) && enabled && !selectedItems.stream().map(ResourcePackInfoObject::getFile).allMatch(ResourcePackFile::isCompatible)) {
+        if (!Boolean.TRUE.equals(SettingsApplication.state().getShownTips().get(TIP_KEY)) && enabled && !selectedItems.stream().map(ResourcePackInfoObject::getFile).allMatch(ResourcePackEntry::isCompatible)) {
             Controllers.confirm(
                     i18n("resourcepack.warning.manipulate"),
                     i18n("message.warning"),
                     MessageDialogPane.MessageType.WARNING,
                     () -> {
-                        SettingsManager.state().getShownTips().put(TIP_KEY, true);
+                        SettingsApplication.state().setShownTip(TIP_KEY, true);
                         setSelectedEnabled(selectedItems, true);
                     }, null);
         } else {
-            if (resourcePackManager == null) return;
+            @Nullable ManagedGameInstance instance = gameInstance;
+            if (instance == null) return;
+            List<ResourcePackEntry> packs = selectedItems.stream().map(ResourcePackInfoObject::getFile).toList();
             if (enabled) {
-                resourcePackManager.enableResourcePacks(selectedItems.stream().map(ResourcePackInfoObject::getFile).toList());
+                ContentApplication.enableResourcePacks(instance, packs);
             } else {
-                resourcePackManager.disableResourcePacks(selectedItems.stream().map(ResourcePackInfoObject::getFile).toList());
+                ContentApplication.disableResourcePacks(instance, packs);
             }
             for (ResourcePackInfoObject item : selectedItems) {
                 item.enabledProperty().set(enabled);
@@ -380,8 +380,9 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
 
     private void removeSelected(List<ResourcePackInfoObject> selectedItems) {
         try {
-            if (resourcePackManager != null) {
-                if (resourcePackManager.removeResourcePacks(selectedItems.stream().map(ResourcePackInfoObject::getFile).toList())) {
+            @Nullable ManagedGameInstance instance = gameInstance;
+            if (instance != null) {
+                if (ContentApplication.removeResourcePacks(instance, selectedItems.stream().map(ResourcePackInfoObject::getFile).toList())) {
                     refresh();
                 }
             }
@@ -396,33 +397,33 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
     /// Does nothing when no instance is selected.
     ///
     /// @param resourcePacks the resource packs to check
-    public void checkUpdates(Collection<ResourcePackFile> resourcePacks) {
-        @Nullable HMCLGameInstance gameInstance = this.gameInstance;
+    public void checkUpdates(Collection<ResourcePackEntry> resourcePacks) {
+        @Nullable ManagedGameInstance gameInstance = this.gameInstance;
         if (gameInstance == null) {
             return;
         }
 
-        Path resourcePackDirectory = gameInstance.getResourcePackManager().getDirectory();
+        Path resourcePackDirectory = ContentApplication.getResourcePackDirectory(gameInstance);
         Runnable action = () -> Controllers.taskDialog(Task
                         .composeOptionalAsync(() -> {
                             GameVersionNumber version = gameInstance.getVersion();
                             if (version != GameVersionNumber.unknown()) {
-                                return new AddonCheckUpdatesTask(DownloadProviders.getDownloadProvider(), version.toString(), resourcePacks);
+                                return AddonApplication.checkUpdates(DownloadApplication.getDownloadSource(), version.toString(), resourcePacks);
                             } else {
                                 LOG.warning("Failed to check for updates, due to unable to get instance game version");
                                 return null;
                             }
                         })
-                        .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                        .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                             if (exception != null || result == null) {
                                 Controllers.dialog(i18n("addon.check_update.failed_check"), i18n("message.failed"), MessageDialogPane.MessageType.ERROR);
                             } else if (result.commonUpdates().isEmpty()) {
                                 Controllers.dialog(i18n("addon.check_update.empty"));
                             } else {
-                                Controllers.navigateForward(new AddonUpdatesPage(DownloadProviders.getDownloadProvider(), resourcePackDirectory, result));
+                                Controllers.navigateForward(new AddonUpdatesPage(DownloadApplication.getDownloadSource(), resourcePackDirectory, result));
                             }
                         })
-                        .withStageHints(AddonCheckUpdatesTask.STAGE),
+                        .withStageHints(AddonApplication.CHECK_UPDATES_STAGE),
                 i18n("addon.check_update"), TaskCancellationAction.NORMAL);
 
         if (gameInstance.isModpack()) {
@@ -464,11 +465,8 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
             }
 
             filteredItems.setPredicate(item -> {
-                ResourcePackFile resourcePack = item.getFile();
-                @Nullable LocalAddonFile.Description description = resourcePack.getDescription();
-                Stream<String> descriptionParts = description == null
-                        ? Stream.empty()
-                        : description.parts().stream().map(LocalAddonFile.Description.Part::text);
+                ResourcePackEntry resourcePack = item.getFile();
+                Stream<String> descriptionParts = resourcePack.getDescriptionParts().stream();
                 return predicate.test(resourcePack.getFileNameWithExtension())
                         || predicate.test(resourcePack.getFileName())
                         || descriptionParts.anyMatch(predicate);
@@ -478,19 +476,19 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
 
     public static final class ResourcePackInfoObject {
 
-        private final ResourcePackFile file;
+        private final ResourcePackEntry file;
         private final BooleanProperty enabled;
 
         private final ItemPropertyAsyncCache<Image, ResourcePackInfoObject> iconCache;
 
-        public ResourcePackInfoObject(Pair<ResourcePackFile, Boolean> pair) {
-            this.file = pair.key();
-            this.enabled = new SimpleBooleanProperty(this, "enabled", pair.value());
+        public ResourcePackInfoObject(ResourcePackEntry file, boolean enabled) {
+            this.file = file;
+            this.enabled = new SimpleBooleanProperty(this, "enabled", enabled);
 
             this.iconCache = new ItemPropertyAsyncCache.Soft<>(this, this::loadIcon, this::getDefaultIcon);
         }
 
-        public ResourcePackFile getFile() {
+        public ResourcePackEntry getFile() {
             return file;
         }
 
@@ -540,14 +538,14 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
             activeSwitch = new JFXSwitch() {
                 @Override
                 public void fire() {
-                    if (!Boolean.TRUE.equals(SettingsManager.state().getShownTips().get(TIP_KEY)) && !isSelected() && getItem() != null && !getItem().getFile().isCompatible()) {
+                    if (!Boolean.TRUE.equals(SettingsApplication.state().getShownTips().get(TIP_KEY)) && !isSelected() && getItem() != null && !getItem().getFile().isCompatible()) {
                         Controllers.confirm(
                                 i18n("resourcepack.warning.manipulate"),
                                 i18n("message.info"),
                                 MessageDialogPane.MessageType.INFO,
                                 () -> {
                                     super.fire();
-                                    SettingsManager.state().getShownTips().put(TIP_KEY, true);
+                                    SettingsApplication.state().setShownTip(TIP_KEY, true);
                                 }, null);
                     } else {
                         super.fire();
@@ -556,7 +554,7 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
             };
             activeSwitch.selectedProperty().addListener((obs, oldVal, newVal) -> pseudoClassStateChanged(INACTIVE, getItem() != null && !newVal));
             activeSwitch.setOnAction(e -> {
-                if (getItem() != null) getItem().getFile().setEnabled(activeSwitch.isSelected());
+                if (getItem() != null) ContentApplication.setResourcePackEnabled(getItem().getFile(), activeSwitch.isSelected());
             });
             activeSwitch.setSize(20);
             activeSwitch.setMinSize(30, 30);
@@ -595,14 +593,11 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
                 return;
             }
 
-            ResourcePackFile file = item.getFile();
+            ResourcePackEntry file = item.getFile();
             item.iconCache.attachValue(imageContainer.imageProperty(), new WeakReference<>(itemProperty()));
 
             content.setTitle(file.getFileName());
-            {
-                var description = file.getDescription();
-                content.setSubtitle(description != null ? description.toStringSingleLine() : "");
-            }
+            content.setSubtitle(file.getDescriptionSingleLine());
 
             btnReveal.setOnAction(event -> FXUtils.showFileInExplorer(file.getFile()));
 
@@ -613,7 +608,7 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
 
             {
                 var compatibility = file.getCompatibility();
-                if (compatibility != ResourcePackFile.Compatibility.COMPATIBLE) {
+                if (compatibility != ResourcePackCompatibility.COMPATIBLE) {
                     pseudoClassStateChanged(WARNING, true);
                     content.getTags().setAll(Tag.warning(getWarning(compatibility)));
                 } else {
@@ -628,8 +623,8 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
 
         /// Creates a dialog whose description viewport follows its content and the window height.
         /// Recognized projects open their version lists for the supplied instance.
-        ResourcePackInfoDialog(ResourcePackInfoObject packInfoObject, HMCLGameInstance gameInstance) {
-            ResourcePackFile pack = packInfoObject.getFile();
+        ResourcePackInfoDialog(ResourcePackInfoObject packInfoObject, ManagedGameInstance gameInstance) {
+            ResourcePackEntry pack = packInfoObject.getFile();
 
             HBox titleContainer = new HBox();
             titleContainer.setSpacing(8);
@@ -641,14 +636,14 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
             title.setTitle(pack.getFileName());
             title.setSubtitle(pack.getFileNameWithExtension());
             var compatibility = pack.getCompatibility();
-            if (compatibility != ResourcePackFile.Compatibility.COMPATIBLE) {
+            if (compatibility != ResourcePackCompatibility.COMPATIBLE) {
                 title.addTagWarning(getWarning(compatibility));
             }
 
             titleContainer.getChildren().setAll(imageContainer, title);
             setHeading(titleContainer);
 
-            Label description = new Label(Objects.requireNonNullElse(pack.getDescription(), "").toString());
+            Label description = new Label(Objects.requireNonNullElse(pack.getDescriptionText(), ""));
             description.setWrapText(true);
             FXUtils.copyOnDoubleClick(description);
 
@@ -664,22 +659,19 @@ public final class ResourcePackListPage extends ListPaneBase<ResourcePackListPag
 
             setBody(descriptionPane);
 
-            for (Pair<String, ? extends RemoteAddonRepository> item : Arrays.asList(
-                    pair("addon.curseforge", CurseForgeRemoteAddonRepository.getInstance()),
-                    pair("addon.modrinth", ModrinthRemoteAddonRepository.getInstance())
-            )) {
-                RemoteAddonRepository repository = item.getValue();
-                JFXHyperlink button = new JFXHyperlink(i18n(item.getKey()));
+            for (RemoteAddon.Source source : List.of(RemoteAddon.Source.CURSEFORGE, RemoteAddon.Source.MODRINTH)) {
+                AddonApplication.AddonSource repository = AddonApplication.getSource(source);
+                JFXHyperlink button = new JFXHyperlink(i18n(source == RemoteAddon.Source.CURSEFORGE ? "addon.curseforge" : "addon.modrinth"));
                 Task.runAsync(() -> {
                     Optional<RemoteAddon.Version> versionOptional = repository.getRemoteVersionByLocalFile(packInfoObject.getFile().getFile());
                     if (versionOptional.isPresent()) {
-                        RemoteAddon remoteAddon = repository.getAddonById(DownloadProviders.getDownloadProvider(), versionOptional.get().projectId());
+                        RemoteAddon remoteAddon = repository.getAddonById(DownloadApplication.getDownloadSource(), versionOptional.get().projectId());
                         FXUtils.runInFX(() -> {
                             button.setOnAction(e -> {
                                 fireEvent(new DialogCloseEvent());
                                 Controllers.navigate(new DownloadPage(
                                         new DownloadListPage(RemoteAddon.Type.RESOURCE_PACK, repository),
-                                        remoteAddon, HMCLGameInstance.Optional.of(gameInstance),
+                                        remoteAddon, InstanceReference.of(gameInstance),
                                         org.jackhuang.hmcl.ui.download.DownloadPage.FOR_RESOURCE_PACK));
                             });
                             button.setDisable(false);

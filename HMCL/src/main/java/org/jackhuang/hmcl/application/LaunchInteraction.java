@@ -4,7 +4,7 @@ package org.jackhuang.hmcl.application;
 
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.AuthInfo;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+
 import org.jackhuang.hmcl.game.LaunchOptions;
 import org.jackhuang.hmcl.game.Log;
 import org.jackhuang.hmcl.launch.ProcessListener.ExitType;
@@ -135,5 +135,5 @@ public interface LaunchInteraction {
     void onGameExit(LauncherVisibility visibility);
 
     /// Shows the crash details for an abnormally terminated game process.
-    void showGameCrash(ManagedProcess process, ExitType exitType, HMCLGameInstance gameInstance, LaunchOptions launchOptions, CircularArrayList<Log> logs);
+    void showGameCrash(ManagedProcess process, ExitType exitType, ManagedGameInstance gameInstance, LaunchOptions launchOptions, CircularArrayList<Log> logs);
 }

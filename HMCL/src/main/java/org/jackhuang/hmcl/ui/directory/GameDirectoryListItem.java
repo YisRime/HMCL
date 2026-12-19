@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.directory;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import javafx.beans.binding.Bindings;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.Skin;
 
 import org.jackhuang.hmcl.setting.GameDirectory;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jetbrains.annotations.NotNullByDefault;
 
@@ -27,7 +28,9 @@ public class GameDirectoryListItem extends RadioButton {
         getStyleClass().setAll("game-directory-list-item", "navigation-drawer-item");
         setUserData(gameDirectory);
 
-        this.selectedProperty().bind(Bindings.equal(gameDirectory, GameDirectoryManager.selectedGameDirectoryProperty()));
+        this.selectedProperty().bind(Bindings.createBooleanBinding(
+                () -> gameDirectory == GameDirectoryBindings.selectedGameDirectoryProperty().getValue(),
+                GameDirectoryBindings.selectedGameDirectoryProperty()));
     }
 
     /// Creates the JavaFX skin for this item.

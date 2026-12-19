@@ -2,28 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXButton;
 import javafx.application.Platform;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.addon.RemoteAddon;
 import org.jackhuang.hmcl.application.GameLaunchApplication;
 import org.jackhuang.hmcl.application.GameLaunchApplication.Options;
+import org.jackhuang.hmcl.application.InstanceApplication;
 import org.jackhuang.hmcl.auth.Account;
-import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorAccount;
-import org.jackhuang.hmcl.download.DefaultDependencyManager;
-import org.jackhuang.hmcl.download.DownloadCandidates;
-import org.jackhuang.hmcl.download.DownloadProvider;
-import org.jackhuang.hmcl.download.game.GameAssetDownloadTask;
-import org.jackhuang.hmcl.download.game.GameDownloadTask;
-import org.jackhuang.hmcl.download.game.GameLibrariesTask;
+import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
+import org.jackhuang.hmcl.download.DownloadSource;
 import org.jackhuang.hmcl.game.*;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.setting.AuthlibInjectorServers;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.setting.SettingsManager;
-import org.jackhuang.hmcl.task.FileDownloadTask;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.task.Task;
+import org.jackhuang.hmcl.application.AccountApplication;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.application.SettingsApplication;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -37,8 +34,7 @@ import org.jackhuang.hmcl.ui.construct.Validator;
 import org.jackhuang.hmcl.ui.download.ModpackInstallWizardProvider;
 import org.jackhuang.hmcl.ui.export.ExportWizardProvider;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
-import org.jackhuang.hmcl.util.gson.JsonUtils;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
@@ -49,8 +45,8 @@ import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.concurrent.CancellationException;
+import java.util.Set;
 import java.util.concurrent.CompletableFuture;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Consumer;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
@@ -66,7 +62,7 @@ public final class Instances {
     }
 
     public static void importModpack() {
-        HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
+        ManagedGameRepository repository = GameDirectoryManager.getSelectedRepository();
         if (repository.isLoaded()) {
             Controllers.getDecorator().startWizard(new ModpackInstallWizardProvider(repository), i18n("install.modpack"));
         }
@@ -80,12 +76,12 @@ public final class Instances {
     /// @param instanceId the instance to update, or `null` to install a new instance
     /// @param mod the modpack metadata
     /// @param file the archive version to download
-    public static void downloadModpackImpl(DownloadProvider downloadProvider, HMCLGameRepository repository, @Nullable GameInstanceID instanceId, RemoteAddon mod, RemoteAddon.Version file) {
+    public static void downloadModpackImpl(DownloadSource downloadProvider, ManagedGameRepository repository, @Nullable GameInstanceID instanceId, RemoteAddon mod, RemoteAddon.Version file) {
         Path modpack;
-        DownloadCandidates downloadURLs;
+        DownloadApplication.ModpackDownload download;
         try {
-            downloadURLs = downloadProvider.getDownloadCandidates(file.file().url());
-            modpack = Files.createTempFile("modpack", ".zip");
+            download = DownloadApplication.createModpackDownload(downloadProvider, file);
+            modpack = download.file();
         } catch (IOException | IllegalArgumentException e) {
             Controllers.dialog(
                     i18n("install.failed.downloading.detail", file.file().url()) + "\n" + StringUtils.getStackTrace(e),
@@ -94,9 +90,8 @@ public final class Instances {
         }
         TaskDialogPane pane = new TaskDialogPane(TaskCancellationAction.NORMAL);
         pane.setTitle(i18n("modpack.download.title", file.file().filename()));
-        TaskExecutor executor = new FileDownloadTask(downloadURLs, modpack)
-                .setName(file.name())
-                .whenCompleteAsync(Schedulers.javafx(), (ignored, e) -> {
+        TaskExecutor executor = DownloadApplication.downloadFile(download.candidates(), file.name(), modpack)
+                .whenCompleteAsync(FXExecutors.executor(), (ignored, e) -> {
                     if (e == null) {
                         ModpackInstallWizardProvider installWizardProvider;
                         if (instanceId != null)
@@ -120,8 +115,8 @@ public final class Instances {
         pane.startExecutor();
     }
 
-    public static void deleteInstance(HMCLGameInstance gameInstance) {
-        HMCLGameRepository repository = gameInstance.getRepository();
+    public static void deleteInstance(ManagedGameInstance gameInstance) {
+        ManagedGameRepository repository = gameInstance.getRepository();
         GameInstanceID instanceId = gameInstance.getId();
         boolean isIndependent = gameInstance.getRunDirectory().toAbsolutePath().normalize()
                 .equals(gameInstance.getInstanceRoot().toAbsolutePath().normalize());
@@ -131,8 +126,8 @@ public final class Instances {
         JFXButton deleteButton = new JFXButton(i18n("button.delete"));
         deleteButton.getStyleClass().add("dialog-error");
         deleteButton.setOnAction(e -> {
-            Task.supplyAsync(Schedulers.io(), () -> repository.removeInstanceFromDisk(instanceId))
-                    .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            InstanceApplication.deleteInstance(gameInstance)
+                    .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                         if (exception != null || !Boolean.TRUE.equals(result)) {
                             Controllers.dialog(i18n("instance.manage.remove.failed"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
                         }
@@ -142,8 +137,8 @@ public final class Instances {
         Controllers.confirmAction(message, i18n("message.warning"), MessageDialogPane.MessageType.WARNING, deleteButton);
     }
 
-    public static CompletableFuture<String> renameInstance(HMCLGameInstance gameInstance) {
-        HMCLGameRepository repository = gameInstance.getRepository();
+    public static CompletableFuture<String> renameInstance(ManagedGameInstance gameInstance) {
+        ManagedGameRepository repository = gameInstance.getRepository();
         GameInstanceID instanceId = gameInstance.getId();
         return Controllers.prompt(i18n("instance.manage.rename.message"), (newName, handler) -> {
             if (newName.equals(instanceId.toString())) {
@@ -152,38 +147,28 @@ public final class Instances {
             }
             GameInstanceID oldInstanceId = instanceId;
             GameInstanceID newInstanceId = new GameInstanceID(newName);
-            if (repository.renameInstance(oldInstanceId, newInstanceId)) {
+            if (InstanceApplication.renameInstance(gameInstance, newInstanceId)) {
                 handler.resolve();
-                repository.refreshAsync()
-                        .thenRunAsync(Schedulers.javafx(), () -> {
-                            if (repository.hasInstance(newInstanceId)) {
-                                repository.setSelectedInstance(repository.getInstance(newInstanceId));
-                            }
-                        }).start();
             } else {
                 handler.reject(i18n("instance.manage.rename.fail"));
             }
         }, instanceId.toString(),
-            new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId),
-            new Validator(i18n("install.new_game.already_exists"), newVersionName -> !repository.instanceIdConflicts(newVersionName) || newVersionName.equals(instanceId.toString())));
+            new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId),
+            new Validator(i18n("install.new_game.already_exists"), newVersionName -> !InstanceApplication.instanceIdConflicts(repository, newVersionName) || newVersionName.equals(instanceId.toString())));
     }
 
-    public static void exportInstance(HMCLGameInstance gameInstance) {
+    public static void exportInstance(ManagedGameInstance gameInstance) {
         Controllers.getDecorator().startWizard(new ExportWizardProvider(gameInstance), i18n("modpack.wizard"));
     }
 
-    public static void openFolder(HMCLGameInstance gameInstance) {
+    public static void openFolder(ManagedGameInstance gameInstance) {
         FXUtils.openFolder(gameInstance.getRunDirectory());
     }
 
-    public static void installFromJson(HMCLGameRepository repository, Path file) {
+    public static void installFromJson(ManagedGameRepository repository, Path file) {
         GameInstanceManifest manifest;
         try {
-            manifest = JsonUtils.fromJsonFile(file, GameInstanceManifest.class);
-            if (manifest == null)
-                throw new IllegalArgumentException("Missing game manifest");
-            if (manifest.inheritsFrom() != null)
-                throw new IllegalArgumentException("Game manifest inherits from another manifest");
+            manifest = InstanceApplication.readInstallManifest(file);
         } catch (Exception e) {
             LOG.warning("Failed to read game manifest from " + file, e);
             Controllers.dialog(i18n("install.new_game.malformed_json"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
@@ -195,109 +180,59 @@ public final class Instances {
 
             GameInstanceID instanceId = new GameInstanceID(result);
 
-            DefaultDependencyManager dependencyManager = repository.getDependency();
-            GameInstanceManifest newManifest = manifest.withId(instanceId).withJar(instanceId);
-            GameDownloadTask gameDownloadTask = new GameDownloadTask(
-                    dependencyManager,
-                    newManifest);
-            AtomicReference<GameRepositoryDraft> activeDraft = new AtomicReference<>();
-
             Controllers.taskDialog(
-                    Task.supplyAsync(() -> {
-                                GameRepositoryDraft draft = repository.openDraft();
-                                activeDraft.set(draft);
-                                return draft;
-                            })
-                            .thenComposeAsync(draft -> Task.allOf(
-                                    gameDownloadTask,
-                                    Task.allOf(
-                                            new GameAssetDownloadTask(
-                                                    dependencyManager,
-                                                    newManifest,
-                                                    GameAssetDownloadTask.DOWNLOAD_INDEX_FORCIBLY,
-                                                    true),
-                                            new GameLibrariesTask(dependencyManager, newManifest, true))
-                                            .handle((ignored, failure) -> null)))
-                            .thenAcceptAsync(ignored -> {
-                                GameRepositoryDraft draft = activeDraft.get();
-                                if (draft == null) {
-                                    throw new IllegalStateException("Game repository draft is unavailable");
-                                }
-                                draft.put(newManifest);
-                                draft.putPrimaryJar(instanceId, gameDownloadTask.getResult());
-                                draft.commit();
-                            })
-                            .whenCompleteAsync((ignored, exception) -> {
-                                GameRepositoryDraft draft = activeDraft.getAndSet(null);
-                                if (draft != null && draft.isOpen()) {
-                                    draft.abort();
-                                }
-                            })
-                            .whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
-                                if (exception == null) {
-                                    repository.setSelectedInstance(repository.getInstance(instanceId));
-                                } else {
+                    InstanceApplication.installFromJson(repository, manifest, instanceId)
+                            .whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
+                                if (exception != null) {
                                     Controllers.dialog(
                                             I18n.localizeErrorMessage(exception), i18n("install.failed"), MessageDialogPane.MessageType.ERROR);
                                 }
                             }), i18n("install.new_game"), TaskCancellationAction.NORMAL);
-        }, FileUtils.getNameWithoutExtension(file), new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId), new Validator(i18n("install.new_game.already_exists"), newVersionName -> !repository.instanceIdConflicts(newVersionName)));
+        }, FileUtils.getNameWithoutExtension(file), new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId), new Validator(i18n("install.new_game.already_exists"), newVersionName -> !InstanceApplication.instanceIdConflicts(repository, newVersionName)));
     }
 
-    public static void duplicateInstance(HMCLGameInstance gameInstance) {
-        HMCLGameRepository repository = gameInstance.getRepository();
+    public static void duplicateInstance(ManagedGameInstance gameInstance) {
+        ManagedGameRepository repository = gameInstance.getRepository();
         GameInstanceID instanceId = gameInstance.getId();
         Controllers.prompt(
                 new PromptDialogPane.Builder(i18n("instance.manage.duplicate.prompt"), (res, handler) -> {
                     String newInstanceName = ((PromptDialogPane.Builder.StringQuestion) res.get(1)).getValue();
                     GameInstanceID newInstanceId = new GameInstanceID(newInstanceName);
                     boolean copySaves = ((PromptDialogPane.Builder.BooleanQuestion) res.get(2)).getValue();
-                    Task.runAsync(() -> repository.duplicateInstance(instanceId, newInstanceId, copySaves))
-                            .thenCompose(repository.refreshAsync())
-                            .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                    InstanceApplication.duplicateInstance(gameInstance, newInstanceId, copySaves)
+                            .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                                 if (exception == null) {
                                     handler.resolve();
                                 } else {
                                     handler.reject(StringUtils.getStackTrace(exception));
-                                    if (!repository.instanceIdConflicts(newInstanceId)) {
-                                        repository.removeInstanceFromDisk(newInstanceId);
-                                    }
                                 }
                             }).start();
                 })
                         .addQuestion(new PromptDialogPane.Builder.HintQuestion(i18n("instance.manage.duplicate.confirm")))
                         .addQuestion(new PromptDialogPane.Builder.StringQuestion(null, instanceId.toString(),
-                                new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId),
-                                new Validator(i18n("install.new_game.already_exists"), newVersionName -> !repository.instanceIdConflicts(newVersionName))))
+                                new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId),
+                                new Validator(i18n("install.new_game.already_exists"), newVersionName -> !InstanceApplication.instanceIdConflicts(repository, newVersionName))))
                         .addQuestion(new PromptDialogPane.Builder.BooleanQuestion(i18n("instance.manage.duplicate.duplicate_save"), false)));
     }
 
-    public static void updateInstance(HMCLGameInstance gameInstance) {
+    public static void updateInstance(ManagedGameInstance gameInstance) {
         Controllers.getDecorator().startWizard(new ModpackInstallWizardProvider(gameInstance.getRepository(), gameInstance.getId()));
     }
 
     /// Queues an asset check with a fresh asset index for the supplied instance.
     /// The progress dialog does not permit cancellation.
-    public static void updateGameAssets(HMCLGameInstance gameInstance) {
-        Task<?> task = new GameAssetDownloadTask(
-                gameInstance.getRepository().getDependency(),
-                gameInstance.getResolvedManifest(),
-                GameAssetDownloadTask.DOWNLOAD_INDEX_FORCIBLY,
-                true);
-        Controllers.taskDialog(task, i18n("instance.manage.redownload_assets_index"), TaskCancellationAction.NO_CANCEL);
+    public static void updateGameAssets(ManagedGameInstance gameInstance) {
+        Controllers.taskDialog(InstanceApplication.updateGameAssets(gameInstance),
+                i18n("instance.manage.redownload_assets_index"), TaskCancellationAction.NO_CANCEL);
     }
 
-    public static void cleanInstance(HMCLGameInstance gameInstance) {
-        try {
-            gameInstance.getRepository().clean(gameInstance.getId());
-        } catch (IOException e) {
-            LOG.warning("Unable to clean game directory", e);
-        }
+    public static void cleanInstance(ManagedGameInstance gameInstance) {
+        InstanceApplication.cleanInstance(gameInstance);
     }
 
     /// Prompts for a script destination and invokes the launch application with the supplied options.
     @SafeVarargs
-    public static void generateLaunchScript(HMCLGameInstance gameInstance, Consumer<Options>... injecters) {
+    public static void generateLaunchScript(ManagedGameInstance gameInstance, Consumer<Options>... injecters) {
         ensureSelectedAccount(account -> {
             Path runDirectory = gameInstance.getRunDirectory();
             FileChooser chooser = new FileChooser();
@@ -315,8 +250,8 @@ public final class Instances {
             chooser.getExtensionFilters().add(new FileChooser.ExtensionFilter(i18n("extension.ps1"), "*.ps1"));
             @Nullable Path file = Controllers.showSaveDialog(chooser);
             if (file != null) {
-                if (!isValidScriptExtension(FileUtils.getExtension(file))) {
-                    String defaultExt = getDefaultScriptExtension();
+                if (!GameLaunchApplication.isValidScriptExtension(FileUtils.getExtension(file))) {
+                    String defaultExt = GameLaunchApplication.getDefaultScriptExtension();
                     file = file.resolveSibling(file.getFileName().toString() + "." + defaultExt);
                 }
 
@@ -329,21 +264,6 @@ public final class Instances {
         });
     }
 
-    private static boolean isValidScriptExtension(String ext) {
-        if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS) {
-            return ext.equalsIgnoreCase("bat") || ext.equalsIgnoreCase("ps1");
-        }
-        return ext.equalsIgnoreCase("sh") || ext.equalsIgnoreCase("bash") || ext.equalsIgnoreCase("command") || ext.equalsIgnoreCase("ps1");
-    }
-
-    private static String getDefaultScriptExtension() {
-        return switch (SystemInfo.CURRENT_OS) {
-            case WINDOWS -> "bat";
-            case MACOS -> "command";
-            default -> "sh";
-        };
-    }
-
     /// Launches the given instance after ensuring that an account is selected.
     ///
     /// If `gameInstance` is `null`, an error dialog is shown and no account selection or launch is
@@ -352,7 +272,7 @@ public final class Instances {
     /// @param gameInstance the instance to launch, or `null` when no instance is available
     /// @param injecters callbacks that configure application options before launch
     @SafeVarargs
-    public static void launch(@Nullable HMCLGameInstance gameInstance, Consumer<Options>... injecters) {
+    public static void launch(@Nullable ManagedGameInstance gameInstance, Consumer<Options>... injecters) {
         if (gameInstance == null) {
             JFXButton gotoDownload = new JFXButton(i18n("instance.empty.launch.goto_download"));
             gotoDownload.getStyleClass().add("dialog-accept");
@@ -375,37 +295,39 @@ public final class Instances {
     }
 
     /// Starts a launch with live logs and the launcher kept visible.
-    public static void testGame(HMCLGameInstance gameInstance) {
+    public static void testGame(ManagedGameInstance gameInstance) {
         launch(gameInstance, Options::setTestMode);
     }
 
-    public static void launchAndEnterWorld(HMCLGameInstance gameInstance, String worldFolderName) {
+    public static void launchAndEnterWorld(ManagedGameInstance gameInstance, String worldFolderName) {
         launch(gameInstance, launcherHelper ->
                 launcherHelper.setQuickPlayOption(new QuickPlayOption.SinglePlayer(worldFolderName)));
     }
 
-    public static void launchAndEnterServer(@Nullable HMCLGameInstance gameInstance, @Nullable String ip) {
+    public static void launchAndEnterServer(@Nullable ManagedGameInstance gameInstance, @Nullable String ip) {
         launch(gameInstance, launcherHelper ->
                 launcherHelper.setQuickPlayOption(new QuickPlayOption.MultiPlayer(ip)));
     }
 
-    public static void generateLaunchScriptForQuickEnterWorld(HMCLGameInstance gameInstance, String worldFolderName) {
+    public static void generateLaunchScriptForQuickEnterWorld(ManagedGameInstance gameInstance, String worldFolderName) {
         generateLaunchScript(gameInstance, launcherHelper ->
                 launcherHelper.setQuickPlayOption(new QuickPlayOption.SinglePlayer(worldFolderName)));
     }
 
-    public static void generateLaunchScriptForQuickConnectServer(HMCLGameInstance gameInstance, String ip) {
+    public static void generateLaunchScriptForQuickConnectServer(ManagedGameInstance gameInstance, String ip) {
         generateLaunchScript(gameInstance, launcherHelper ->
                 launcherHelper.setQuickPlayOption(new QuickPlayOption.MultiPlayer(ip)));
     }
 
     private static void ensureSelectedAccount(Consumer<Account> action) {
-        Account account = Accounts.getSelectedAccount();
-        if (SettingsManager.isNewlyCreated() && !AuthlibInjectorServers.getServers().isEmpty() &&
-                !(account instanceof AuthlibInjectorAccount && AuthlibInjectorServers.getServers().contains(((AuthlibInjectorAccount) account).getServer()))) {
-            CreateAccountPane dialog = new CreateAccountPane(AuthlibInjectorServers.getServers().iterator().next());
+        Account account = AccountApplication.getSelectedAccount();
+        Set<AuthlibInjectorServer> authlibInjectorServers = AccountApplication.getAuthlibInjectorServers();
+        AuthlibInjectorServer accountServer = AccountApplication.getAuthlibInjectorServer(account);
+        if (SettingsApplication.isNewlyCreated() && !authlibInjectorServers.isEmpty() &&
+                (accountServer == null || !authlibInjectorServers.contains(accountServer))) {
+            CreateAccountPane dialog = new CreateAccountPane(authlibInjectorServers.iterator().next());
             dialog.addEventHandler(DialogCloseEvent.CLOSE, e -> {
-                Account newAccount = Accounts.getSelectedAccount();
+                Account newAccount = AccountApplication.getSelectedAccount();
                 if (newAccount == null) {
                     // user cancelled operation
                 } else {
@@ -416,7 +338,7 @@ public final class Instances {
         } else if (account == null) {
             CreateAccountPane dialog = new CreateAccountPane();
             dialog.addEventHandler(DialogCloseEvent.CLOSE, e -> {
-                Account newAccount = Accounts.getSelectedAccount();
+                Account newAccount = AccountApplication.getSelectedAccount();
                 if (newAccount == null) {
                     // user cancelled operation
                 } else {
@@ -429,12 +351,12 @@ public final class Instances {
         }
     }
 
-    public static void modifyGlobalSettings(HMCLGameRepository repository) {
+    public static void modifyGlobalSettings(ManagedGameRepository repository) {
         Controllers.getSettingsPage().showGameSettings(repository);
         Controllers.navigate(Controllers.getSettingsPage());
     }
 
-    public static void modifyGameSettings(HMCLGameInstance gameInstance) {
+    public static void modifyGameSettings(ManagedGameInstance gameInstance) {
         Controllers.getGameInstancePage().setInstance(gameInstance.getId(), gameInstance.getRepository());
         Controllers.getGameInstancePage().showInstanceSettings();
         // VersionPage.loadVersion will be invoked after navigation

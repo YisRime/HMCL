@@ -2,12 +2,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.main;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.setting.GameSettings;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
 import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
 import org.jackhuang.hmcl.ui.construct.*;
@@ -62,7 +63,7 @@ public class LauncherSettingsPage extends DecoratorAnimatedPage implements Decor
                 aboutTab);
 
         tabController.selectTab(gameTab);
-        addEventHandler(Navigator.NavigationEvent.NAVIGATED, event -> gameTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(GameDirectoryManager.getSelectedRepository())));
+        addEventHandler(Navigator.NavigationEvent.NAVIGATED, event -> gameTab.getNode().loadInstance(InstanceReference.empty(GameDirectoryManager.getSelectedRepository())));
 
         getSidebar()
                 .addNavigationDrawerTab(tabController, gameTab, i18n("settings.type.global.manage"), SVG.STADIA_CONTROLLER, SVG.STADIA_CONTROLLER_FILL)
@@ -89,8 +90,8 @@ public class LauncherSettingsPage extends DecoratorAnimatedPage implements Decor
         tabController.onPageHidden();
     }
 
-    public void showGameSettings(HMCLGameRepository repository) {
-        gameTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(repository));
+    public void showGameSettings(ManagedGameRepository repository) {
+        gameTab.getNode().loadInstance(InstanceReference.empty(repository));
         tabController.selectTab(gameTab, false);
     }
 

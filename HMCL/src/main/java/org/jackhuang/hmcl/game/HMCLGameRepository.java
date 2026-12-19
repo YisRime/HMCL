@@ -2,10 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.game;
 
-import javafx.beans.binding.Bindings;
-import javafx.beans.binding.ObjectBinding;
-import javafx.beans.property.ReadOnlyObjectProperty;
-import javafx.beans.property.ReadOnlyObjectWrapper;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.download.DownloadProvider;
 import org.jackhuang.hmcl.modpack.ModAdviser;
 import org.jackhuang.hmcl.modpack.Modpack;
@@ -27,6 +25,7 @@ import org.jackhuang.hmcl.util.platform.NativePlatform;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.platform.hardware.PhysicalMemoryStatus;
+import org.jackhuang.hmcl.util.state.State;
 import org.jackhuang.hmcl.util.versioning.VersionNumber;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
@@ -43,15 +42,15 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /// HMCL game repository implementation backed by a GameDirectory and per-instance game settings.
 @NotNullByDefault
-public final class HMCLGameRepository extends DefaultGameRepository {
+public final class HMCLGameRepository extends DefaultGameRepository implements ManagedGameRepository {
     /// The persistent game directory for this repository.
     private final GameDirectory gameDirectory;
 
     /// The selected instance ID persisted for this repository's game directory.
-    private final ObjectBinding<@Nullable GameInstanceID> selectedInstanceId;
+    private final State<@Nullable GameInstanceID> selectedInstanceId;
 
     /// The selected instance resolved from the current repository snapshot.
-    private final ReadOnlyObjectWrapper<@Nullable HMCLGameInstance> selectedInstance;
+    private final State<@Nullable ManagedGameInstance> selectedInstance;
 
     /// Creates a repository backed by the given game directory.
     ///
@@ -59,13 +58,10 @@ public final class HMCLGameRepository extends DefaultGameRepository {
     public HMCLGameRepository(GameDirectory gameDirectory) {
         super(gameDirectory.getPath().toPath());
         this.gameDirectory = gameDirectory;
-        this.selectedInstanceId = Bindings.valueAt(settings().getSelectedInstance(), gameDirectory.getId());
-        this.selectedInstance = new ReadOnlyObjectWrapper<>(this, "selectedInstance");
-        this.selectedInstance.bind(Bindings.createObjectBinding(
-                this::resolveSelectedInstance,
-                selectedInstanceId,
-                snapshotProperty()));
-        gameDirectory.pathProperty().addListener((a, b, newValue) -> changeDirectory(newValue.toPath()));
+        this.selectedInstanceId = settings().selectedInstanceState().map(selections -> selections.get(gameDirectory.getId()));
+        this.selectedInstance = selectedInstanceId.combine(snapshotState(),
+                (id, snapshot) -> id != null ? (HMCLGameInstance) snapshot.findInstance(id) : null);
+        gameDirectory.pathState().subscribe((previous, current) -> changeDirectory(current.toPath()));
     }
 
     @Override
@@ -92,10 +88,11 @@ public final class HMCLGameRepository extends DefaultGameRepository {
         return (HMCLGameRepositorySnapshot) super.getSnapshot();
     }
 
+    /// Returns framework-independent state for this repository's immutable snapshots.
     @Override
     @SuppressWarnings("unchecked")
-    public ReadOnlyObjectProperty<HMCLGameRepositorySnapshot> snapshotProperty() {
-        return (ReadOnlyObjectProperty<HMCLGameRepositorySnapshot>) super.snapshotProperty();
+    public State<HMCLGameRepositorySnapshot> snapshotState() {
+        return (State<HMCLGameRepositorySnapshot>) super.snapshotState();
     }
 
     @Override
@@ -132,32 +129,27 @@ public final class HMCLGameRepository extends DefaultGameRepository {
         return gameDirectory;
     }
 
-    /// Returns the selected instance resolved from the current repository snapshot.
-    ///
-    /// The property is `null` when the persisted selection is absent or is not registered in the
-    /// current snapshot. Publishing a new snapshot replaces the value with that snapshot's member,
-    /// even when the selected ID is unchanged.
-    ///
-    /// @return the read-only selected-instance property
-    public ReadOnlyObjectProperty<@Nullable HMCLGameInstance> selectedInstanceProperty() {
-        return selectedInstance.getReadOnlyProperty();
+    /// Returns the selected instance resolved against the current snapshot on the publishing thread.
+    /// A missing persisted ID resolves to `null`; replacing a snapshot re-resolves an unchanged ID.
+    public State<@Nullable ManagedGameInstance> selectedInstanceState() {
+        return selectedInstance;
     }
 
     /// Returns the selected instance from the current repository snapshot.
     ///
     /// @return the selected instance, or `null` when no registered instance is selected
     public @Nullable HMCLGameInstance getSelectedInstance() {
-        return selectedInstance.get();
+        return (HMCLGameInstance) selectedInstance.get();
     }
 
     /// Persists an instance as this repository's current selection.
     ///
-    /// A stale snapshot member from this repository is accepted; the observable property resolves
+    /// A stale snapshot member from this repository is accepted; the state resolves
     /// its ID against the current snapshot.
     ///
     /// @param instance the instance to select, or `null` to clear the selection
     /// @throws IllegalArgumentException if `instance` belongs to another repository
-    public void setSelectedInstance(@Nullable HMCLGameInstance instance) {
+    public void setSelectedInstance(@Nullable ManagedGameInstance instance) {
         if (instance != null && instance.getRepository() != this) {
             throw new IllegalArgumentException("Selected instance belongs to another repository");
         }
@@ -179,14 +171,6 @@ public final class HMCLGameRepository extends DefaultGameRepository {
         if (!Objects.equals(persistedId, refreshedId)) {
             setSelectedInstance(refreshedInstance);
         }
-    }
-
-    /// Resolves the persisted selected ID from the current repository snapshot.
-    ///
-    /// @return the current snapshot member, or `null` when the selected ID is absent or unregistered
-    private @Nullable HMCLGameInstance resolveSelectedInstance() {
-        @Nullable GameInstanceID instanceId = selectedInstanceId.get();
-        return instanceId != null ? findInstance(instanceId) : null;
     }
 
     /// Returns a dependency manager using the currently selected download provider.
@@ -290,6 +274,12 @@ public final class HMCLGameRepository extends DefaultGameRepository {
                         .thenComparing(instance -> VersionNumber.asVersion(instance.getId().id())));
     }
 
+    /// Returns the HMCL modpack configuration file for an instance id.
+    @Override
+    public Path getModpackConfigurationFile(GameInstanceID instanceId) {
+        return getLayout().getModpackConfigurationFile(instanceId);
+    }
+
     public void changeDirectory(Path newDirectory) {
         setBaseDirectory(newDirectory);
         refreshAsync().start();
@@ -350,7 +340,7 @@ public final class HMCLGameRepository extends DefaultGameRepository {
             }
 
             GameSettings.Instance newGameSettings = getInstance(srcId).copySettings();
-            newGameSettings.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+            newGameSettings.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
             newGameSettings.runningDirectoryProperty().setValue("");
             writeInstanceGameSettings(dstId, newGameSettings);
 

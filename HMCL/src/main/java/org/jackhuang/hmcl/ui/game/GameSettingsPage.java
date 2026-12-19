@@ -2,6 +2,10 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.game;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+
+import org.jackhuang.hmcl.application.SettingsApplication;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXComboBox;
 import com.jfoenix.controls.JFXSlider;
@@ -27,13 +31,17 @@ import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.stage.Screen;
 import org.jackhuang.hmcl.game.*;
-import org.jackhuang.hmcl.java.JavaManager;
+import org.jackhuang.hmcl.application.JavaApplication;
 import org.jackhuang.hmcl.java.JavaRuntime;
 import org.jackhuang.hmcl.setting.*;
 import org.jackhuang.hmcl.setting.property.InheritableProperty;
 import org.jackhuang.hmcl.setting.property.SettingProperty;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.construct.*;
+import org.jackhuang.hmcl.ui.binding.FXStateProperty;
+import org.jackhuang.hmcl.ui.binding.FXStateList;
+import org.jackhuang.hmcl.ui.binding.JavaRuntimeBindings;
+import org.jackhuang.hmcl.util.state.WritableState;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.ui.instances.GameInstanceIconDialog;
 import org.jackhuang.hmcl.ui.instances.GameInstancePage;
@@ -77,8 +85,12 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
     private final ObjectProperty<State> state = new SimpleObjectProperty<>(this, "state", new State("", null, false, false, false));
     private final WeakListenerHolder holder = new WeakListenerHolder();
 
+    /// Page-owned presentation list for neutral preset membership.
+    private final FXStateList<GameSettings.Preset> parentPresets =
+            new FXStateList<>(SettingsApplication.gameSettingsPresets().presetsState());
+
     /// The current game instance when editing instance settings, or `null` for preset settings.
-    private final ObjectProperty<@Nullable HMCLGameInstance> gameInstance =
+    private final ObjectProperty<@Nullable ManagedGameInstance> gameInstance =
             new SimpleObjectProperty<>(this, "gameInstance");
 
     /// The current setting.
@@ -117,7 +129,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
     /// @param instanceContext parent instance property for instance settings; ignored for presets and may be `null`
     public GameSettingsPage(
             Class<S> settingType,
-            @Nullable ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+            @Nullable ObservableValue<? extends InstanceReference> instanceContext) {
         assert settingType == GameSettings.Preset.class || settingType == GameSettings.Instance.class;
 
         this.isPresetSetting = settingType == GameSettings.Preset.class;
@@ -228,11 +240,12 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                 if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS)
                     javaCustomSelector.getExtensionFilters().add(new FileChooser.ExtensionFilter(i18n("settings.game.java_directory"), "java.exe"));
 
-                holder.add(FXUtils.onWeakChangeAndOperate(JavaManager.getAllJavaProperty(), allJava -> {
+                holder.add(FXUtils.onWeakChangeAndOperate(JavaRuntimeBindings.snapshotProperty(), snapshot -> {
                     var options = new ArrayList<RadioChoiceList.Choice<@Nullable Pair<@Nullable JavaVersionType, @Nullable JavaRuntime>>>();
                     options.add(javaAutoDeterminedOption);
                     options.add(javaVersionOption);
-                    if (allJava != null) {
+                    if (snapshot != null) {
+                        var allJava = snapshot.sorted();
                         boolean isX86 = SystemInfo.SYSTEM_ARCH.isX86() && allJava.stream().allMatch(java -> java.getArchitecture().isX86());
 
                         for (JavaRuntime java : allJava) {
@@ -253,22 +266,22 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             }
             currentSetting.addListener((o, oldSetting, newSetting) -> {
                 if (oldSetting != null) {
-                    oldSetting.javaTypeProperty().removeListener(weakJavaListener);
-                    oldSetting.detectedJavaProperty().removeListener(weakJavaListener);
-                    oldSetting.customJavaPathProperty().removeListener(weakJavaListener);
-                    oldSetting.customJavaVersionProperty().removeListener(weakJavaListener);
+                    holder.unlisten(oldSetting.javaTypeProperty(), weakJavaListener);
+                    holder.unlisten(oldSetting.detectedJavaProperty(), weakJavaListener);
+                    holder.unlisten(oldSetting.customJavaPathProperty(), weakJavaListener);
+                    holder.unlisten(oldSetting.customJavaVersionProperty(), weakJavaListener);
                     if (oldSetting instanceof GameSettings.Instance oldInstance) {
-                        oldInstance.parentProperty().removeListener(weakJavaListener);
+                        holder.unlisten(oldInstance.parentProperty(), weakJavaListener);
                     }
                 }
 
                 if (newSetting != null) {
-                    newSetting.javaTypeProperty().addListener(weakJavaListener);
-                    newSetting.detectedJavaProperty().addListener(weakJavaListener);
-                    newSetting.customJavaPathProperty().addListener(weakJavaListener);
-                    newSetting.customJavaVersionProperty().addListener(weakJavaListener);
+                    holder.listen(newSetting.javaTypeProperty(), weakJavaListener);
+                    holder.listen(newSetting.detectedJavaProperty(), weakJavaListener);
+                    holder.listen(newSetting.customJavaPathProperty(), weakJavaListener);
+                    holder.listen(newSetting.customJavaVersionProperty(), weakJavaListener);
                     if (newSetting instanceof GameSettings.Instance newInstance) {
-                        newInstance.parentProperty().addListener(weakJavaListener);
+                        holder.listen(newInstance.parentProperty(), weakJavaListener);
                     }
                 }
 
@@ -883,6 +896,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         InvalidationListener weakUpdateItems = holder.weak(updateItems);
         updateItems.invalidated(presets);
         presets.addListener(weakUpdateItems);
+        holder.listen(SettingsApplication.gameSettingsPresets(), weakUpdateItems);
         button.setItems(items);
         refreshInstanceParentSettingConverter(button);
 
@@ -916,12 +930,12 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
     /// Returns the presets that can be selected as an instance parent.
     private ObservableList<GameSettings.Preset> getAvailableParentPresets() {
-        return SettingsManager.gameSettingsPresets().getPresets();
+        return parentPresets;
     }
 
     /// Returns the preset selected by an instance parent ID.
     private GameSettings.@Nullable Preset getAvailableParentPreset(@Nullable GameSettingsPresetID id) {
-        return SettingsManager.gameSettingsPresets().getPreset(id);
+        return SettingsApplication.getGameSettings(id);
     }
 
     /// Keeps [#activeParentSetting] synchronized with the current instance's resolved parent preset.
@@ -930,14 +944,14 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         InvalidationListener weakRefresh = holder.weak(refresh);
 
         getAvailableParentPresets().addListener(weakRefresh);
-        SettingsManager.settings().defaultGameSettingsPresetProperty().addListener(weakRefresh);
+        holder.listen(SettingsApplication.settings().defaultGameSettingsPresetProperty(), weakRefresh);
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                holder.unlisten(oldValue, weakRefresh);
             }
 
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                holder.listen(newValue, weakRefresh);
             }
 
             refreshActiveParentSetting();
@@ -945,7 +959,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
         S setting = currentSetting.get();
         if (setting != null) {
-            setting.addListener(weakRefresh);
+            holder.listen(setting, weakRefresh);
         }
         refreshActiveParentSetting();
     }
@@ -992,25 +1006,25 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
             initializeSelectedJava();
             initJavaSubtitle();
-            refresh.invalidated(setting);
+            refresh.invalidated(null);
             event.consume();
         });
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                holder.unlisten(oldValue, weakRefresh);
             }
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                holder.listen(newValue, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting != null) {
-            setting.addListener(weakRefresh);
+            holder.listen(setting, weakRefresh);
         }
-        refresh.invalidated(setting);
+        refresh.invalidated(null);
     }
 
     /// Creates a Java payload option with a right-side editor and its own inheritance button.
@@ -1061,39 +1075,39 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
             initializeSelectedJava();
             initJavaSubtitle();
-            refresh.invalidated(property);
+            refresh.invalidated(null);
             event.consume();
         });
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                holder.unlisten(oldValue, weakRefresh);
             }
 
             InheritableProperty<T> oldProperty = activeProperty.get();
             if (oldProperty != null) {
-                oldProperty.removeListener(weakRefresh);
+                holder.unlisten(oldProperty, weakRefresh);
             }
 
             InheritableProperty<T> newProperty = newValue != null ? propertyGetter.apply(newValue) : null;
             activeProperty.set(newProperty);
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                holder.listen(newValue, weakRefresh);
             }
             if (newProperty != null) {
-                newProperty.addListener(weakRefresh);
+                holder.listen(newProperty, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting != null) {
             InheritableProperty<T> property = propertyGetter.apply(setting);
             activeProperty.set(property);
-            setting.addListener(weakRefresh);
-            property.addListener(weakRefresh);
+            holder.listen(setting, weakRefresh);
+            holder.listen(property, weakRefresh);
         }
-        refresh.invalidated(setting);
+        refresh.invalidated(null);
     }
 
     /// Binds the windowed resolution selector to the width and height settings.
@@ -1177,23 +1191,23 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                 } finally {
                     updating.value = false;
                 }
-                propertyListener.invalidated(setting);
+                propertyListener.invalidated(null);
                 event.consume();
             });
         }
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakPropertyListener);
+                holder.unlisten(oldValue, weakPropertyListener);
             }
 
             InheritableProperty<Double> oldWidthProperty = activeWidthProperty.get();
             InheritableProperty<Double> oldHeightProperty = activeHeightProperty.get();
             if (oldWidthProperty != null) {
-                oldWidthProperty.removeListener(weakPropertyListener);
+                holder.unlisten(oldWidthProperty, weakPropertyListener);
             }
             if (oldHeightProperty != null) {
-                oldHeightProperty.removeListener(weakPropertyListener);
+                holder.unlisten(oldHeightProperty, weakPropertyListener);
             }
 
             InheritableProperty<Double> newWidthProperty = newValue != null ? newValue.widthProperty() : null;
@@ -1201,15 +1215,15 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             activeWidthProperty.set(newWidthProperty);
             activeHeightProperty.set(newHeightProperty);
             if (newValue != null) {
-                newValue.addListener(weakPropertyListener);
+                holder.listen(newValue, weakPropertyListener);
             }
             if (newWidthProperty != null) {
-                newWidthProperty.addListener(weakPropertyListener);
+                holder.listen(newWidthProperty, weakPropertyListener);
             }
             if (newHeightProperty != null) {
-                newHeightProperty.addListener(weakPropertyListener);
+                holder.listen(newHeightProperty, weakPropertyListener);
             }
-            propertyListener.invalidated(newWidthProperty);
+            propertyListener.invalidated(null);
         });
 
         S setting = currentSetting.get();
@@ -1218,11 +1232,11 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             InheritableProperty<Double> heightProperty = setting.heightProperty();
             activeWidthProperty.set(widthProperty);
             activeHeightProperty.set(heightProperty);
-            setting.addListener(weakPropertyListener);
-            widthProperty.addListener(weakPropertyListener);
-            heightProperty.addListener(weakPropertyListener);
+            holder.listen(setting, weakPropertyListener);
+            holder.listen(widthProperty, weakPropertyListener);
+            holder.listen(heightProperty, weakPropertyListener);
         }
-        propertyListener.invalidated(setting);
+        propertyListener.invalidated(null);
     }
 
     private void applyWindowSizeComboBoxValue(JFXComboBox<String> comboBox,
@@ -1287,27 +1301,12 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
     /// Returns whether the windowed resolution uses direct width or height values.
     private static boolean isWindowSizeOverridden(GameSettings setting) {
-        return isPropertyOverridden(setting, setting.widthProperty())
-                || isPropertyOverridden(setting, setting.heightProperty());
+        return SettingsApplication.isWindowSizeOverridden(setting);
     }
 
     /// Updates whether the windowed resolution uses direct width and height values.
     private void setWindowSizeOverridden(GameSettings setting, boolean overridden) {
-        if (!(setting instanceof GameSettings.Instance)) {
-            return;
-        }
-
-        if (overridden) {
-            if (!isPropertyOverridden(setting, setting.widthProperty())) {
-                setting.widthProperty().setValue(getEffectiveValue(setting, GameSettings::widthProperty));
-            }
-            if (!isPropertyOverridden(setting, setting.heightProperty())) {
-                setting.heightProperty().setValue(getEffectiveValue(setting, GameSettings::heightProperty));
-            }
-        }
-
-        setPropertyOverridden(setting, setting.widthProperty(), overridden);
-        setPropertyOverridden(setting, setting.heightProperty(), overridden);
+        SettingsApplication.setWindowSizeOverridden(setting, overridden, gameInstance.get());
     }
 
     private static boolean isSpecifiedWindowSize(@Nullable Double width, @Nullable Double height) {
@@ -1349,87 +1348,38 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
     /// Returns whether the setting uses its direct property value.
     private static boolean isPropertyOverridden(GameSettings setting, SettingProperty<?> property) {
-        return !(setting instanceof GameSettings.Instance instance)
-                || instance.getOverrideProperties().contains(property.getName());
+        return SettingsApplication.isOverridden(setting, property);
     }
 
     /// Updates whether an instance setting uses its direct property value.
     private static void setPropertyOverridden(GameSettings setting, SettingProperty<?> property, boolean overridden) {
-        if (!(setting instanceof GameSettings.Instance instance)) {
-            return;
-        }
-
-        if (overridden) {
-            instance.getOverrideProperties().add(property.getName());
-        } else {
-            instance.getOverrideProperties().remove(property.getName());
-        }
+        SettingsApplication.setOverridden(setting, property, overridden);
     }
 
     /// Returns the direct property value, falling back to the property's default value.
     private static <T> T getDirectValue(SettingProperty<T> property) {
-        T value = property.getValue();
-        return value != null ? value : property.defaultValue();
+        return SettingsApplication.getDirectValue(property);
     }
 
-    private <T> void bindSettingBidirectional(Property<T> property, Function<S, Property<T>> propertyGetter) {
-        final Holder<Boolean> updating = new Holder<>(false);
-        ChangeListener<T> settingListener = (observable, oldValue, newValue) -> {
-            if (updating.value) {
-                return;
+    /// Owns the FX property for the selected neutral setting and detaches it when selection changes.
+    private <T extends @Nullable Object> void bindSettingBidirectional(Property<T> property,
+                                                                      Function<S, ? extends WritableState<T>> propertyGetter) {
+        final Holder<@Nullable FXStateProperty<T>> active = new Holder<>();
+        Runnable rebind = () -> {
+            if (active.value != null) {
+                property.unbindBidirectional(active.value);
+                active.value.close();
+                active.value = null;
             }
-
-            updating.value = true;
-            try {
-                property.setValue(newValue);
-            } finally {
-                updating.value = false;
+            @Nullable S setting = currentSetting.get();
+            if (setting != null) {
+                FXStateProperty<T> bridge = new FXStateProperty<>(propertyGetter.apply(setting));
+                active.value = bridge;
+                property.bindBidirectional(bridge);
             }
         };
-        ChangeListener<T> weakSettingListener = holder.weak(settingListener);
-
-        property.addListener((observable, oldValue, newValue) -> {
-            S setting = currentSetting.get();
-            if (setting == null || updating.value) {
-                return;
-            }
-
-            updating.value = true;
-            try {
-                propertyGetter.apply(setting).setValue(newValue);
-            } finally {
-                updating.value = false;
-            }
-        });
-
-        currentSetting.addListener((observable, oldValue, newValue) -> {
-            if (oldValue != null) {
-                propertyGetter.apply(oldValue).removeListener(weakSettingListener);
-            }
-
-            if (newValue != null) {
-                Property<T> settingProperty = propertyGetter.apply(newValue);
-                settingProperty.addListener(weakSettingListener);
-                updating.value = true;
-                try {
-                    property.setValue(settingProperty.getValue());
-                } finally {
-                    updating.value = false;
-                }
-            }
-        });
-
-        S setting = currentSetting.get();
-        if (setting != null) {
-            Property<T> settingProperty = propertyGetter.apply(setting);
-            settingProperty.addListener(weakSettingListener);
-            updating.value = true;
-            try {
-                property.setValue(settingProperty.getValue());
-            } finally {
-                updating.value = false;
-            }
-        }
+        currentSetting.addListener(observable -> rebind.run());
+        rebind.run();
     }
 
     /// Adds the instance override button to a setting row, or returns null on a preset page.
@@ -1492,33 +1442,33 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             try {
                 if (newValue) {
                     instance.runningDirectoryProperty().setValue("");
-                    instance.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                    instance.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
                 } else {
-                    instance.getOverrideProperties().remove(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                    instance.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, false);
                 }
             } finally {
                 updating.value = false;
             }
-            refresh.invalidated(instance);
+            refresh.invalidated(null);
 
             fireEvent(new GameInstancePage.WorkingDirChangedEvent());
         });
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue instanceof GameSettings.Instance oldInstance) {
-                oldInstance.removeListener(weakRefresh);
+                holder.unlisten(oldInstance, weakRefresh);
             }
 
             if (newValue instanceof GameSettings.Instance instance) {
-                instance.addListener(weakRefresh);
+                holder.listen(instance, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting instanceof GameSettings.Instance instance) {
-            instance.addListener(weakRefresh);
-            refresh.invalidated(setting);
+            holder.listen(instance, weakRefresh);
+            refresh.invalidated(null);
         }
     }
 
@@ -1582,15 +1532,15 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             updating.value = true;
             try {
                 if (instance.getOverrideProperties().contains(GameSettings.PROPERTY_RUNNING_DIRECTORY)) {
-                    instance.getOverrideProperties().remove(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                    instance.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, false);
                 } else {
                     instance.runningDirectoryProperty().setValue("");
-                    instance.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                    instance.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
                 }
             } finally {
                 updating.value = false;
             }
-            refresh.invalidated(instance);
+            refresh.invalidated(null);
 
             fireEvent(new GameInstancePage.WorkingDirChangedEvent());
 
@@ -1606,7 +1556,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             updating.value = true;
             try {
                 instance.runningDirectoryProperty().setValue(newValue != null ? newValue : "");
-                instance.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                instance.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
                 updateInheritanceButton(inheritButton, false);
             } finally {
                 updating.value = false;
@@ -1617,36 +1567,36 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue instanceof GameSettings.Instance oldInstance) {
-                oldInstance.removeListener(weakRefresh);
+                holder.unlisten(oldInstance, weakRefresh);
             }
 
             if (newValue instanceof GameSettings.Instance newInstance) {
-                newInstance.addListener(weakRefresh);
+                holder.listen(newInstance, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         @Nullable S setting = currentSetting.get();
         if (setting instanceof GameSettings.Instance instance) {
-            instance.addListener(weakRefresh);
-            refresh.invalidated(setting);
+            holder.listen(instance, weakRefresh);
+            refresh.invalidated(null);
         }
     }
 
     private boolean isCurrentInstanceModpack() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         return gameInstance != null && gameInstance.isModpack();
     }
 
     /// Returns the current instance version root displayed for modpack running directories.
     private String getCurrentInstanceVersionRoot() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         return gameInstance != null ? gameInstance.getInstanceRoot().toString() : "";
     }
 
     /// Returns the Minecraft version of the loaded instance, or [GameVersionNumber#unknown()] for presets.
     private GameVersionNumber currentGameVersion() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         return gameInstance != null ? gameInstance.getVersion() : GameVersionNumber.unknown();
     }
 
@@ -1665,11 +1615,11 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         }
 
         if (oldParentProperty != null) {
-            oldParentProperty.removeListener(listener);
+            holder.unlisten(oldParentProperty, listener);
         }
         activeParentProperty.set(newParentProperty);
         if (newParentProperty != null) {
-            newParentProperty.addListener(listener);
+            holder.listen(newParentProperty, listener);
         }
     }
 
@@ -1688,11 +1638,11 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         }
 
         if (oldParentProperty != null) {
-            oldParentProperty.removeListener(listener);
+            holder.unlisten(oldParentProperty, listener);
         }
         activeParentProperty.set(newParentProperty);
         if (newParentProperty != null) {
-            newParentProperty.addListener(listener);
+            holder.listen(newParentProperty, listener);
         }
     }
 
@@ -1723,12 +1673,12 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                holder.unlisten(oldValue, weakRefresh);
             }
 
             SettingProperty<Boolean> oldAutoMemoryProperty = activeAutoMemoryProperty.get();
             if (oldAutoMemoryProperty != null) {
-                oldAutoMemoryProperty.removeListener(weakRefresh);
+                holder.unlisten(oldAutoMemoryProperty, weakRefresh);
             }
 
             SettingProperty<Boolean> newAutoMemoryProperty = newValue != null
@@ -1736,22 +1686,22 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                     : null;
             activeAutoMemoryProperty.set(newAutoMemoryProperty);
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                holder.listen(newValue, weakRefresh);
             }
             if (newAutoMemoryProperty != null) {
-                newAutoMemoryProperty.addListener(weakRefresh);
+                holder.listen(newAutoMemoryProperty, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting != null) {
             SettingProperty<Boolean> autoMemoryProperty = setting.autoMemoryProperty();
             activeAutoMemoryProperty.set(autoMemoryProperty);
-            setting.addListener(weakRefresh);
-            autoMemoryProperty.addListener(weakRefresh);
+            holder.listen(setting, weakRefresh);
+            holder.listen(autoMemoryProperty, weakRefresh);
         }
-        refresh.invalidated(setting);
+        refresh.invalidated(null);
     }
 
     /// Binds a radio choice list to an inheritable setting property.
@@ -1835,37 +1785,37 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                 } finally {
                     updating.value = false;
                 }
-                propertyListener.invalidated(property);
+                propertyListener.invalidated(null);
                 event.consume();
             });
         }
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakPropertyListener);
+                holder.unlisten(oldValue, weakPropertyListener);
             }
 
             InheritableProperty<T> oldProperty = activeProperty.get();
             if (oldProperty != null) {
-                oldProperty.removeListener(weakPropertyListener);
+                holder.unlisten(oldProperty, weakPropertyListener);
             }
 
             InheritableProperty<T> newProperty = newValue != null ? propertyGetter.apply(newValue) : null;
             activeProperty.set(newProperty);
             if (newValue != null) {
-                newValue.addListener(weakPropertyListener);
+                holder.listen(newValue, weakPropertyListener);
             }
             if (newProperty != null) {
-                newProperty.addListener(weakPropertyListener);
+                holder.listen(newProperty, weakPropertyListener);
             }
-            propertyListener.invalidated(newProperty);
+            propertyListener.invalidated(null);
         });
         S setting = currentSetting.get();
         if (setting != null) {
             InheritableProperty<T> property = propertyGetter.apply(setting);
             activeProperty.set(property);
-            setting.addListener(weakPropertyListener);
-            property.addListener(weakPropertyListener);
-            propertyListener.invalidated(property);
+            holder.listen(setting, weakPropertyListener);
+            holder.listen(property, weakPropertyListener);
+            propertyListener.invalidated(null);
         }
     }
 
@@ -1940,39 +1890,39 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                 } finally {
                     updating.value = false;
                 }
-                propertyListener.invalidated(setting);
+                propertyListener.invalidated(null);
                 event.consume();
             });
         }
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakPropertyListener);
+                holder.unlisten(oldValue, weakPropertyListener);
             }
 
             InheritableProperty<GameWindowType> oldWindowTypeProperty = activeWindowTypeProperty.get();
             if (oldWindowTypeProperty != null) {
-                oldWindowTypeProperty.removeListener(weakPropertyListener);
+                holder.unlisten(oldWindowTypeProperty, weakPropertyListener);
             }
 
             InheritableProperty<GameWindowType> newWindowTypeProperty = newValue != null ? newValue.windowTypeProperty() : null;
             activeWindowTypeProperty.set(newWindowTypeProperty);
             if (newValue != null) {
-                newValue.addListener(weakPropertyListener);
+                holder.listen(newValue, weakPropertyListener);
             }
             if (newWindowTypeProperty != null) {
-                newWindowTypeProperty.addListener(weakPropertyListener);
+                holder.listen(newWindowTypeProperty, weakPropertyListener);
             }
-            propertyListener.invalidated(newValue);
+            propertyListener.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting != null) {
             activeWindowTypeProperty.set(setting.windowTypeProperty());
-            setting.addListener(weakPropertyListener);
-            setting.windowTypeProperty().addListener(weakPropertyListener);
+            holder.listen(setting, weakPropertyListener);
+            holder.listen(setting.windowTypeProperty(), weakPropertyListener);
         }
-        propertyListener.invalidated(setting);
+        propertyListener.invalidated(null);
     }
 
     /// Returns whether the window type uses a direct value.
@@ -2014,20 +1964,20 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                propertyGetter.apply(oldValue).removeListener(weakPropertyListener);
+                holder.unlisten(propertyGetter.apply(oldValue), weakPropertyListener);
             }
 
             if (newValue != null) {
-                propertyGetter.apply(newValue).addListener(weakPropertyListener);
+                holder.listen(propertyGetter.apply(newValue), weakPropertyListener);
             }
 
-            propertyListener.invalidated(newValue);
+            propertyListener.invalidated(null);
         });
         S setting = currentSetting.get();
         if (setting != null) {
-            propertyGetter.apply(setting).addListener(weakPropertyListener);
+            holder.listen(propertyGetter.apply(setting), weakPropertyListener);
         }
-        propertyListener.invalidated(setting);
+        propertyListener.invalidated(null);
     }
 
     private <T> void initInheritableSublistDescription(ComponentSublist sublist,
@@ -2080,11 +2030,12 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         }
     }
 
-    @SuppressWarnings("unchecked")
-    private <T> void bindPresetBidirectional(Property<T> property, Function<GameSettings.Preset, Property<T>> propertyGetter) {
+    /// Edits a preset through its neutral mutation contract.
+    private <T extends @Nullable Object> void bindPresetBidirectional(Property<T> property,
+                                                                   Function<GameSettings.Preset, ? extends WritableState<T>> propertyGetter) {
         assert isPresetSetting;
 
-        bindSettingBidirectional(property, (Function<S, Property<T>>) propertyGetter);
+        bindSettingBidirectional(property, setting -> propertyGetter.apply((GameSettings.Preset) setting));
     }
 
     /// Creates a switch editor for a setting property with independent override state.
@@ -2192,38 +2143,38 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                 } finally {
                     updating.value = false;
                 }
-                refresh.invalidated(property);
+                refresh.invalidated(null);
                 event.consume();
             });
         }
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                holder.unlisten(oldValue, weakRefresh);
             }
 
             InheritableProperty<T> oldProperty = activeProperty.get();
             if (oldProperty != null) {
-                oldProperty.removeListener(weakRefresh);
+                holder.unlisten(oldProperty, weakRefresh);
             }
 
             InheritableProperty<T> newProperty = newValue != null ? propertyGetter.apply(newValue) : null;
             activeProperty.set(newProperty);
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                holder.listen(newValue, weakRefresh);
             }
             if (newProperty != null) {
-                newProperty.addListener(weakRefresh);
+                holder.listen(newProperty, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting != null) {
             activeProperty.set(propertyGetter.apply(setting));
-            setting.addListener(weakRefresh);
-            activeProperty.get().addListener(weakRefresh);
-            refresh.invalidated(setting);
+            holder.listen(setting, weakRefresh);
+            holder.listen(activeProperty.get(), weakRefresh);
+            refresh.invalidated(null);
         }
     }
 
@@ -2298,52 +2249,35 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
         currentSetting.addListener((observable, oldValue, newValue) -> {
             if (oldValue != null) {
-                oldValue.removeListener(weakRefresh);
+                holder.unlisten(oldValue, weakRefresh);
             }
 
             InheritableProperty<Boolean> newProperty = newValue != null ? propertyGetter.apply(newValue) : null;
             activeProperty.set(newProperty);
             if (newValue != null) {
-                newValue.addListener(weakRefresh);
+                holder.listen(newValue, weakRefresh);
             }
-            refresh.invalidated(newValue);
+            refresh.invalidated(null);
         });
 
         S setting = currentSetting.get();
         if (setting != null) {
             activeProperty.set(propertyGetter.apply(setting));
-            setting.addListener(weakRefresh);
-            refresh.invalidated(setting);
+            holder.listen(setting, weakRefresh);
+            refresh.invalidated(null);
         }
     }
 
     /// Resolves the setting with its parent preset for effective-value queries.
     private GameSettings.Effective resolveEffectiveSetting(GameSettings setting) {
-        if (setting instanceof GameSettings.Preset preset) {
-            return GameSettings.resolve(preset, null);
-        }
-
-        if (setting instanceof GameSettings.Instance instance) {
-            return GameSettings.resolve(getEffectiveParentGameSettings(instance), instance);
-        }
-
-        throw new AssertionError("Unknown game setting type: " + setting.getClass());
+        return SettingsApplication.resolveEffectiveSetting(setting, gameInstance.get());
     }
 
     /// Returns the effective value after applying parent inheritance.
     private <T> T getEffectiveValue(
             GameSettings setting,
             Function<GameSettings, InheritableProperty<T>> propertyGetter) {
-        InheritableProperty<T> property = propertyGetter.apply(setting);
-        if (isPropertyOverridden(setting, property)) {
-            return getDirectValue(property);
-        }
-
-        if (setting instanceof GameSettings.Instance instance) {
-            return getParentValue(instance, propertyGetter);
-        }
-
-        return getDirectValue(property);
+        return SettingsApplication.getEffectiveValue(setting, propertyGetter, this::getEffectiveParentGameSettings);
     }
 
     /// Returns the value provided by an instance's parent preset.
@@ -2351,7 +2285,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             GameSettings.Instance instance,
             Function<GameSettings, InheritableProperty<T>> propertyGetter) {
         GameSettings.Preset parent = getEffectiveParentGameSettings(instance);
-        return getDirectValue(propertyGetter.apply(parent));
+        return SettingsApplication.getDirectValue(propertyGetter.apply(parent));
     }
 
     /// Returns the setting object that provides the effective inheritable value.
@@ -2367,19 +2301,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
     /// Returns the runtime parent preset for an instance, including the game directory's migrated preset fallback.
     private GameSettings.Preset getEffectiveParentGameSettings(GameSettings.Instance instance) {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
-        if (gameInstance != null) {
-            return gameInstance.getRepository().getParentGameSettings(instance);
-        }
-
-        return getExplicitParentGameSettings(instance);
-    }
-
-    /// Returns the explicitly configured parent preset for an instance, falling back to the default preset.
-    private GameSettings.Preset getExplicitParentGameSettings(GameSettings.Instance instance) {
-        GameSettingsPresetID parent = instance.parentProperty().getValue();
-        GameSettings.Preset parentSetting = getAvailableParentPreset(parent);
-        return parentSetting != null ? parentSetting : SettingsManager.getDefaultGameSettingsPresetOrCreate();
+        return SettingsApplication.getEffectiveParentGameSettings(instance, gameInstance.get());
     }
 
     @SafeVarargs
@@ -2408,8 +2330,8 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
     }
 
     @SuppressWarnings("unchecked")
-    public void loadInstance(HMCLGameInstance.Optional instance) {
-        HMCLGameInstance gameInstance = instance.instance();
+    public void loadInstance(InstanceReference instance) {
+        ManagedGameInstance gameInstance = instance.instance();
         this.gameInstance.set(gameInstance);
 
         assert isPresetSetting == (gameInstance == null);
@@ -2423,9 +2345,9 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                     setting != null ? this::forceOverwriteInstanceGameSettings : null);
             loadIcon();
         } else {
-            this.currentSetting.set((S) SettingsManager.getDefaultGameSettingsPresetOrCreate());
+            this.currentSetting.set((S) SettingsApplication.getDefaultGameSettingsPresetOrCreate());
             setSettingsReadOnly(
-                    SettingsManager.isGameSettingsReadOnly(),
+                    SettingsApplication.isGameSettingsReadOnly(),
                     i18n("settings.game.presets.unsupported"),
                     this::forceOverwriteGameSettings);
         }
@@ -2470,7 +2392,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
 
     /// Backs up and overwrites the current instance's `instance-game-settings.json`.
     private void forceOverwriteInstanceGameSettings() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         if (gameInstance == null) {
             return;
         }
@@ -2484,18 +2406,18 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
     /// Backs up and overwrites `config/game-settings.json` using the currently loaded presets.
     private void forceOverwriteGameSettings() {
         Controllers.confirmBackupAndOverwrite(i18n("settings.game.presets.unsupported"), () -> {
-            SettingsManager.forceOverwriteGameSettings();
+            SettingsApplication.forceOverwriteGameSettings();
             setSettingsReadOnly(false, "");
         });
     }
 
     private void loadIcon() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         if (gameInstance == null) {
             return;
         }
 
-        iconPickerItem.setImage(gameInstance.getIconImage());
+        iconPickerItem.setImage(org.jackhuang.hmcl.ui.instances.InstanceIcons.get(gameInstance));
     }
 
     /// Refreshes Java selection controls and keeps inherited parent Java properties observed.
@@ -2530,7 +2452,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
                 break;
             default:
                 RadioChoiceList.Choice<@Nullable Pair<@Nullable JavaVersionType, @Nullable JavaRuntime>> choice = null;
-                if (JavaManager.isInitialized()) {
+                if (JavaApplication.isInitialized()) {
                     try {
                         JavaRuntime java = resolveEffectiveSetting(setting).getJava(null, null);
                         if (java != null) {
@@ -2565,7 +2487,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
         initializeSelectedJava();
 
         JavaVersionType javaVersionType = setting.javaTypeProperty().getValue();
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         @Nullable GameSettings.Effective effectiveSetting =
                 gameInstance != null ? gameInstance.getEffectiveSettings() : null;
         JavaVersionType effectiveJavaVersionType = effectiveSetting != null ? effectiveSetting.getInheritable(GameSettings::javaTypeProperty) : javaVersionType;
@@ -2582,7 +2504,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
             return;
         }
 
-        if (JavaManager.isInitialized()) {
+        if (JavaApplication.isInitialized()) {
             GameVersionNumber gameVersionNumber = currentGameVersion();
             GameInstanceManifest manifest = gameInstance != null ? gameInstance.getResolvedManifest() : null;
 
@@ -2604,7 +2526,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
     }
 
     private void onExploreIcon() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         if (gameInstance == null) {
             return;
         }
@@ -2612,7 +2534,7 @@ public final class GameSettingsPage<S extends GameSettings> extends StackPane
     }
 
     private void onDeleteIcon() {
-        HMCLGameInstance gameInstance = this.gameInstance.get();
+        ManagedGameInstance gameInstance = this.gameInstance.get();
         if (gameInstance == null) {
             return;
         }

@@ -7,17 +7,14 @@ import com.google.gson.JsonElement;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonPrimitive;
 import com.google.gson.stream.JsonWriter;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.download.DownloadProvider;
 import org.jackhuang.hmcl.game.*;
 import org.jackhuang.hmcl.setting.SettingsManager;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.task.Task;
-import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.util.DigestUtils;
-import org.jackhuang.hmcl.util.FXThread;
+import org.jackhuang.hmcl.util.state.State;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.Architecture;
@@ -29,6 +26,7 @@ import org.jackhuang.hmcl.util.platform.windows.BasicWinReg;
 import org.jackhuang.hmcl.util.platform.windows.WinRegRoot;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.io.BufferedReader;
 import java.io.File;
@@ -38,7 +36,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.*;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.util.*;
-import java.util.concurrent.CountDownLatch;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -141,36 +138,27 @@ public final class JavaManager {
         return false;
     }
 
-    private static volatile Map<Path, JavaRuntime> allJava;
-    private static final CountDownLatch LATCH = new CountDownLatch(1);
+    /// Framework-independent owner of discovery results and atomic runtime membership.
+    private static final JavaRuntimeRegistry RUNTIMES = new JavaRuntimeRegistry();
 
-    private static final ObjectProperty<Collection<JavaRuntime>> allJavaProperty = new SimpleObjectProperty<>();
-
-    private static Map<Path, JavaRuntime> getAllJavaMap() throws InterruptedException {
-        Map<Path, JavaRuntime> map = allJava;
-        if (map == null) {
-            LATCH.await();
-            map = allJava;
-        }
-        return map;
+    /// Waits for initial discovery and returns its immutable executable index.
+    private static @Unmodifiable Map<Path, JavaRuntime> getAllJavaMap() throws InterruptedException {
+        return RUNTIMES.awaitSnapshot().byPath();
     }
 
-    private static void updateAllJavaProperty(Map<Path, JavaRuntime> javaRuntimes) {
-        JavaRuntime[] array = javaRuntimes.values().toArray(new JavaRuntime[0]);
-        Arrays.sort(array);
-        allJavaProperty.set(Arrays.asList(array));
-    }
-
+    /// Returns whether initial discovery has published a result.
     public static boolean isInitialized() {
-        return allJava != null;
+        return RUNTIMES.isInitialized();
     }
 
-    public static Collection<JavaRuntime> getAllJava() throws InterruptedException {
-        return getAllJavaMap().values();
+    /// Waits for initial discovery and returns an immutable, sorted runtime snapshot.
+    public static @Unmodifiable List<JavaRuntime> getAllJava() throws InterruptedException {
+        return RUNTIMES.awaitSnapshot().sorted();
     }
 
-    public static ObjectProperty<Collection<JavaRuntime>> getAllJavaProperty() {
-        return allJavaProperty;
+    /// Exposes discovery state without creating a UI binding or blocking the caller.
+    public static State<JavaRuntimeRegistry.@Nullable Snapshot> allJavaState() {
+        return RUNTIMES.snapshotState();
     }
 
     public static JavaRuntime getJava(Path executable) throws IOException, InterruptedException {
@@ -185,22 +173,18 @@ public final class JavaManager {
         return JavaRuntime.of(executable, info, false);
     }
 
+    /// Starts asynchronous discovery using the shared business task scheduler.
     public static void refresh() {
-        refresh(() -> {});
+        getRefreshTask().start();
     }
 
-    public static void refresh(Runnable onFinished) {
-        Task.supplyAsync(() -> searchPotentialJavaExecutables(false)).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
-            try {
-                if (result != null) {
-                    LATCH.await();
-                    allJava = result;
-                    updateAllJavaProperty(result);
-                }
-            } finally {
-                onFinished.run();
-            }
-        }).start();
+    /// Creates a refresh task whose completion and state notifications run on business workers.
+    public static Task<Void> getRefreshTask() {
+        return Task.supplyAsync(() -> searchPotentialJavaExecutables(false))
+                .thenAcceptAsync(Schedulers.io(), result -> {
+                    RUNTIMES.awaitSnapshot();
+                    RUNTIMES.replace(result.values());
+                });
     }
 
     /// Creates a task that checks the runtime and registers it if user settings are writable.
@@ -208,7 +192,7 @@ public final class JavaManager {
         return Task.supplyAsync(() -> JavaManager.getJava(binary))
                 .setName("Get Java")
                 .setSignificance(Task.Significance.MAJOR)
-                .thenApplyAsync(Schedulers.javafx(), javaRuntime -> {
+                .thenApplyAsync(Schedulers.io(), javaRuntime -> {
                     if (!JavaManager.isCompatible(javaRuntime.getPlatform())) {
                         throw new UnsupportedPlatformException("Incompatible platform: " + javaRuntime.getPlatform());
                     }
@@ -216,8 +200,8 @@ public final class JavaManager {
                     String pathString = javaRuntime.getBinary().toString();
 
                     if (!SettingsManager.isUserSettingsReadOnly()) {
-                        SettingsManager.userSettings().getDisabledJava().remove(pathString);
-                        if (SettingsManager.userSettings().getUserJava().add(pathString)) {
+                        SettingsManager.userSettings().removeDisabledJava(pathString);
+                        if (SettingsManager.userSettings().addUserJava(pathString)) {
                             addJava(javaRuntime);
                         }
                     }
@@ -227,7 +211,7 @@ public final class JavaManager {
 
     public static Task<JavaRuntime> getDownloadJavaTask(DownloadProvider downloadProvider, NativePlatform platform, GameJavaVersion gameJavaVersion) {
         return REPOSITORY.getDownloadJavaTask(downloadProvider, platform, gameJavaVersion)
-                .thenApplyAsync(Schedulers.javafx(), java -> {
+                .thenApplyAsync(Schedulers.io(), java -> {
                     addJava(java);
                     return java;
                 });
@@ -235,67 +219,46 @@ public final class JavaManager {
 
     public static Task<JavaRuntime> getInstallJavaTask(NativePlatform platform, String name, Map<String, Object> update, Path archiveFile) {
         return REPOSITORY.getInstallJavaTask(platform, name, update, archiveFile)
-                .thenApplyAsync(Schedulers.javafx(), java -> {
+                .thenApplyAsync(Schedulers.io(), java -> {
                     addJava(java);
                     return java;
                 });
     }
 
+    /// Creates a task that unregisters a managed runtime before deleting its installation.
+    /// Validation and filesystem operations run only when the task executes.
     public static Task<Void> getUninstallJavaTask(JavaRuntime java) {
         assert java.isManaged();
-
-        Path platformRoot;
-        try {
-            platformRoot = REPOSITORY.getPlatformRoot(java.getPlatform()).toRealPath();
-        } catch (Throwable ignored) {
-            return Task.completed(null);
-        }
-
-        if (!java.getBinary().startsWith(platformRoot))
-            return Task.completed(null);
-
-        Path relativized = platformRoot.relativize(java.getBinary());
-        if (relativized.getNameCount() > 1) {
-            FXUtils.runInFX(() -> {
-                try {
-                    removeJava(java);
-                } catch (InterruptedException e) {
-                    throw new AssertionError("Unreachable code", e);
-                }
-            });
-
-            String name = relativized.getName(0).toString();
-            return REPOSITORY.getUninstallJavaTask(java.getPlatform(), name);
-        } else {
-            return Task.completed(null);
-        }
+        return Task.composeAsync(() -> {
+            Path platformRoot;
+            try {
+                platformRoot = REPOSITORY.getPlatformRoot(java.getPlatform()).toRealPath();
+            } catch (IOException exception) {
+                return Task.completed(null);
+            }
+            if (!java.getBinary().startsWith(platformRoot))
+                return Task.completed(null);
+            Path relativized = platformRoot.relativize(java.getBinary());
+            if (relativized.getNameCount() <= 1)
+                return Task.completed(null);
+            removeJava(java);
+            return REPOSITORY.getUninstallJavaTask(java.getPlatform(), relativized.getName(0).toString());
+        });
     }
 
-    @FXThread
+    /// Registers a runtime atomically after initial discovery, preserving an existing entry at the same path.
     public static void addJava(JavaRuntime java) throws InterruptedException {
-        Map<Path, JavaRuntime> oldMap = getAllJavaMap();
-        if (!oldMap.containsKey(java.getBinary())) {
-            HashMap<Path, JavaRuntime> newMap = new HashMap<>(oldMap);
-            newMap.put(java.getBinary(), java);
-            allJava = newMap;
-            updateAllJavaProperty(newMap);
-        }
+        RUNTIMES.add(java);
     }
 
-    @FXThread
+    /// Unregisters the supplied runtime by executable path.
     public static void removeJava(JavaRuntime java) throws InterruptedException {
         removeJava(java.getBinary());
     }
 
-    @FXThread
+    /// Unregisters an executable atomically after initial discovery.
     public static void removeJava(Path realPath) throws InterruptedException {
-        Map<Path, JavaRuntime> oldMap = getAllJavaMap();
-        if (oldMap.containsKey(realPath)) {
-            HashMap<Path, JavaRuntime> newMap = new HashMap<>(oldMap);
-            newMap.remove(realPath);
-            allJava = newMap;
-            updateAllJavaProperty(newMap);
-        }
+        RUNTIMES.remove(realPath);
     }
 
     private static JavaRuntime chooseJava(@Nullable JavaRuntime java1, JavaRuntime java2) {
@@ -359,11 +322,9 @@ public final class JavaManager {
         return suggested != null ? suggested : mandatory;
     }
 
+    /// Performs initial discovery on the caller's worker thread and publishes its committed result.
     public static void initialize() {
-        Map<Path, JavaRuntime> allJava = searchPotentialJavaExecutables(true);
-        JavaManager.allJava = allJava;
-        LATCH.countDown();
-        FXUtils.runInFX(() -> updateAllJavaProperty(allJava));
+        RUNTIMES.replace(searchPotentialJavaExecutables(true).values());
     }
 
     // search java

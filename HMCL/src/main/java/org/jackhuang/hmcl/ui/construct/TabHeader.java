@@ -12,7 +12,7 @@ import javafx.scene.AccessibleAttribute;
 import javafx.scene.control.*;
 import javafx.scene.layout.StackPane;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.util.javafx.MappedObservableList;
+import org.jackhuang.hmcl.ui.binding.MappedObservableList;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.UnmodifiableView;

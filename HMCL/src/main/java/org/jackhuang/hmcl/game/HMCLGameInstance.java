@@ -5,17 +5,14 @@ package org.jackhuang.hmcl.game;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import com.google.gson.reflect.TypeToken;
-import javafx.beans.property.ReadOnlyObjectProperty;
-import javafx.beans.property.ReadOnlyObjectPropertyBase;
-import javafx.scene.image.Image;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.addon.mod.ModLoaderType;
-import org.jackhuang.hmcl.image.ImageLoaders;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.image.ImageFormats;
 import org.jackhuang.hmcl.java.JavaRuntime;
 import org.jackhuang.hmcl.modpack.ModpackConfiguration;
 import org.jackhuang.hmcl.modpack.ModpackProvider;
 import org.jackhuang.hmcl.setting.*;
-import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.util.FileSaver;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.StringUtils;
@@ -23,13 +20,15 @@ import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.lang.ref.WeakReference;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
@@ -43,7 +42,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /// HMCL-specific game instance that owns instance-local settings and run-directory policy.
 @NotNullByDefault
-public class HMCLGameInstance extends DefaultGameInstance {
+public class HMCLGameInstance extends DefaultGameInstance implements ManagedGameInstance {
 
     /// Whether the instance-local game settings file has already been inspected.
     private boolean gameSettingsLoaded;
@@ -53,6 +52,9 @@ public class HMCLGameInstance extends DefaultGameInstance {
 
     /// Cached instance-local game settings, or `null` when none exist after loading.
     private GameSettings.@Nullable Instance gameSettings;
+
+    /// Shared icon revision and settings registration across copies of the same snapshot member.
+    private final IconChanges iconChanges;
 
     /// Creates a registered instance bound to the given repository snapshot.
     ///
@@ -75,11 +77,12 @@ public class HMCLGameInstance extends DefaultGameInstance {
             GameInstanceManifest manifest,
             @Nullable Path manifestFile) {
         super(snapshot, id, manifest, manifestFile);
+        iconChanges = new IconChanges();
     }
 
     /// Creates an instance that shares mutable instance-local state with another instance.
     ///
-    /// Used when the repository clones a snapshot so that settings and the icon property remain
+    /// Used when the repository clones a snapshot so that settings and icon notifications remain
     /// available on the new wrapper.
     private HMCLGameInstance(
             DefaultGameRepositorySnapshot snapshot,
@@ -90,6 +93,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
         this.gameSettingsLoaded = shareState.gameSettingsLoaded;
         this.gameSettingsReadOnly = shareState.gameSettingsReadOnly;
         this.gameSettings = shareState.gameSettings;
+        this.iconChanges = shareState.iconChanges;
     }
 
     @Override
@@ -209,7 +213,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
 
         @Nullable GameSettings.Instance setting = getSettingsOrCreate();
         if (setting != null
-                && setting.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY)) {
+                && setting.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true)) {
             saveSettings();
         }
     }
@@ -237,7 +241,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
         gameSettingsReadOnly = false;
         saveSettings();
         if (installAutoSave) {
-            setting.addListener(a -> saveSettings());
+            setting.onChange(this::saveSettings);
         }
     }
 
@@ -290,10 +294,10 @@ public class HMCLGameInstance extends DefaultGameInstance {
         setting.setSavable(allowSave);
         gameSettingsLoaded = true;
         gameSettings = setting;
-        setting.iconProperty().addListener(observable -> invalidateIconImage());
+        iconChanges.observe(setting);
         if (allowSave) {
             gameSettingsReadOnly = false;
-            setting.addListener(a -> saveSettings());
+            setting.onChange(this::saveSettings);
         } else {
             gameSettingsReadOnly = true;
         }
@@ -320,7 +324,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
     ///
     /// @return the icon file, or empty when no supported icon file exists
     public @Nullable Path getIconFile() {
-        for (String extension : FXUtils.IMAGE_EXTENSIONS) {
+        for (String extension : ImageFormats.EXTENSIONS) {
             Path file = getInstanceRoot().resolve("icon." + extension);
             if (Files.exists(file)) {
                 return file;
@@ -339,13 +343,13 @@ public class HMCLGameInstance extends DefaultGameInstance {
     /// @throws IllegalArgumentException if the file extension is unsupported
     public void setIconFile(Path iconFile) throws IOException {
         String extension = FileUtils.getExtension(iconFile).toLowerCase(Locale.ROOT);
-        if (!FXUtils.IMAGE_EXTENSIONS.contains(extension)) {
+        if (!ImageFormats.EXTENSIONS.contains(extension)) {
             throw new IllegalArgumentException("Unsupported icon file: " + extension);
         }
 
         clearIconFiles(iconFile);
         FileUtils.copyFile(iconFile, getInstanceRoot().resolve("icon." + extension));
-        invalidateIconImage();
+        iconChanges.invalidate();
     }
 
     /// Deletes all supported custom icon files for this instance.
@@ -353,12 +357,13 @@ public class HMCLGameInstance extends DefaultGameInstance {
     /// Individual deletion failures are logged and do not stop later files from being attempted.
     public void deleteIconFile() {
         clearIconFiles(null);
-        invalidateIconImage();
+        iconChanges.invalidate();
     }
 
+    /// Removes supported custom icons except an existing file that aliases the copy source.
     private void clearIconFiles(@Nullable Path excluded) {
         boolean excludedExists = excluded != null && Files.exists(excluded);
-        for (String extension : FXUtils.IMAGE_EXTENSIONS) {
+        for (String extension : ImageFormats.EXTENSIONS) {
             Path file = getInstanceRoot().resolve("icon." + extension);
             try {
                 if (excludedExists && Files.exists(file) && Files.isSameFile(file, excluded))
@@ -371,110 +376,75 @@ public class HMCLGameInstance extends DefaultGameInstance {
         }
     }
 
-    /// Soft-cached icon image for this instance id.
+    /// Returns a lazy icon description whose notifications run on the publishing thread.
     ///
-    /// Shared across COW snapshot wrappers. The computed [Image] is retained only via a
-    /// [WeakReference], so it can be reclaimed under memory pressure when nothing else holds it.
-    private @Nullable WeakCachedIconImageProperty iconImage;
-
-    /// Returns the observable icon image for this instance.
-    ///
-    /// The image is stored in a [WeakReference] cache: when nothing else strongly references it
-    /// (for example no UI node is displaying it), the JVM may reclaim the [Image] under memory
-    /// pressure. The next [#getIconImage] reloads it.
-    ///
-    /// @return the icon image property
-    public ReadOnlyObjectProperty<Image> iconImageProperty() {
-        if (iconImage == null) {
-            iconImage = new WeakCachedIconImageProperty();
-        }
-        return iconImage;
+    /// The revision also changes when bytes are replaced at the same path. Display decoding,
+    /// image caching, and dispatch to a presentation thread belong to the subscriber.
+    public State<GameInstanceIcon> iconState() {
+        return iconChanges.revision.map(this::getIconSource);
     }
 
-    /// Returns the icon image selected for this instance.
-    ///
-    /// Equivalent to [ReadOnlyObjectProperty#get()] on [#iconImageProperty].
-    ///
-    /// @return the selected or derived icon image
-    public Image getIconImage() {
-        return iconImageProperty().get();
+    /// Resolves settings, custom files and component defaults without decoding a display image.
+    public GameInstanceIcon getIconSource() {
+        return getIconSource(iconChanges.revision.get());
     }
 
-    /// Drops the soft-cached icon image and notifies observers.
-    public void invalidateIconImage() {
-        ((WeakCachedIconImageProperty) iconImageProperty()).invalidate();
+    /// Resolves one committed revision so old/new state notifications remain distinguishable.
+    private GameInstanceIcon getIconSource(long revision) {
+        @Nullable GameSettings.Instance setting = getSettings();
+        GameInstanceIconType type = setting != null
+                ? Lang.requireNonNullElse(setting.iconProperty().getValue(), GameInstanceIconType.DEFAULT)
+                : GameInstanceIconType.DEFAULT;
+        if (type != GameInstanceIconType.DEFAULT) {
+            return new GameInstanceIcon(null, type, revision);
+        }
+        return new GameInstanceIcon(getIconFile(), getDefaultIconType(), revision);
     }
 
-    /// Soft-cached read-only icon property compatible with JavaFX versions before 19.
-    private final class WeakCachedIconImageProperty extends ReadOnlyObjectPropertyBase<Image> {
-        private @Nullable WeakReference<Image> cache;
+    /// Resolves the bundled fallback in the same precedence as the existing launch-list icons.
+    private GameInstanceIconType getDefaultIconType() {
+        for (ModLoaderType modLoader : getModLoaders()) {
+            return GameInstanceIconType.getIconType(modLoader);
+        }
+        if (hasComponent(GameComponentType.OPTIFINE))
+            return GameInstanceIconType.OPTIFINE;
 
-        @Override
-        public Object getBean() {
-            return HMCLGameInstance.this;
+        GameVersionNumber version = getVersion();
+        if (version.isAprilFools())
+            return GameInstanceIconType.APRIL_FOOLS;
+        if (version instanceof GameVersionNumber.LegacySnapshot
+                || version instanceof GameVersionNumber.Release release
+                && release.getEaType() != GameVersionNumber.Release.ReleaseType.GA)
+            return GameInstanceIconType.COMMAND;
+        if (version instanceof GameVersionNumber.Old)
+            return GameInstanceIconType.CRAFT_TABLE;
+        return GameInstanceIconType.GRASS;
+    }
+
+    /// Shares committed icon changes without retaining any snapshot wrapper or presentation object.
+    @NotNullByDefault
+    private static final class IconChanges {
+        /// Monotonic generation, including replacements at the same custom-file path.
+        private final MutableState<Long> revision = new MutableState<>(0L);
+        /// Settings currently contributing the explicit icon choice.
+        private GameSettings.@Nullable Instance observed;
+        /// Registration detached before settings are replaced.
+        private @Nullable Subscription subscription;
+
+        /// Replaces the settings registration and publishes the new source after installation.
+        private synchronized void observe(GameSettings.Instance setting) {
+            if (observed == setting)
+                return;
+            if (subscription != null)
+                subscription.close();
+            observed = setting;
+            subscription = setting.iconProperty().onChange(this::invalidate);
+            invalidate();
         }
 
-        @Override
-        public String getName() {
-            return "iconImage";
-        }
-
-        @Override
-        public Image get() {
-            WeakReference<Image> current = cache;
-            Image image = current != null ? current.get() : null;
-            if (image != null) {
-                return image;
-            }
-
-            image = computeIconImage();
-            cache = new WeakReference<>(image);
-            return image;
-        }
-
-        /// Computes the icon image from settings, custom files, and the launch manifest.
-        ///
-        /// @return the selected or derived icon image
-        private Image computeIconImage() {
-            @Nullable GameSettings.Instance setting = getSettings();
-            GameInstanceIconType iconType = setting != null
-                    ? Lang.requireNonNullElse(setting.iconProperty().getValue(), GameInstanceIconType.DEFAULT)
-                    : GameInstanceIconType.DEFAULT;
-            if (iconType != GameInstanceIconType.DEFAULT) {
-                return iconType.getIcon();
-            }
-
-            @Nullable Path iconFile = getIconFile();
-            if (iconFile != null) {
-                try {
-                    return ImageLoaders.DEFAULT.load(iconFile, 64, 64, true, true);
-                } catch (Exception e) {
-                    LOG.warning("Failed to load instance icon for " + getId(), e);
-                }
-            }
-
-            for (ModLoaderType modLoader : getModLoaders()) {
-                return GameInstanceIconType.getIconType(modLoader).getIcon();
-            }
-
-            if (hasComponent(GameComponentType.OPTIFINE))
-                return GameInstanceIconType.OPTIFINE.getIcon();
-
-            GameVersionNumber version = getVersion();
-            if (version.isAprilFools())
-                return GameInstanceIconType.APRIL_FOOLS.getIcon();
-            else if (version instanceof GameVersionNumber.LegacySnapshot || version instanceof GameVersionNumber.Release release && release.getEaType() != GameVersionNumber.Release.ReleaseType.GA)
-                return GameInstanceIconType.COMMAND.getIcon();
-            else if (version instanceof GameVersionNumber.Old)
-                return GameInstanceIconType.CRAFT_TABLE.getIcon();
-            else
-                return GameInstanceIconType.GRASS.getIcon();
-        }
-
-        /// Clears the weak cache and notifies listeners.
-        void invalidate() {
-            cache = null;
-            fireValueChangedEvent();
+        /// Commits an invalidation before delivering observers, without a graphics-thread requirement.
+        private void invalidate() {
+            revision.update(previous -> previous + 1);
         }
     }
 
@@ -737,7 +707,7 @@ public class HMCLGameInstance extends DefaultGameInstance {
     /// Keeps old local custom running directories effective under the new source-selection model.
     private static void normalizeRunningDirectoryOverride(GameSettings.Instance setting) {
         if (StringUtils.isNotBlank(setting.runningDirectoryProperty().getValue())) {
-            setting.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+            setting.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
         }
     }
 

@@ -2,13 +2,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.setting;
 
+import com.google.gson.Gson;
 import com.google.gson.JsonObject;
 import com.google.gson.JsonParseException;
 import org.jackhuang.hmcl.util.FileSaver;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
 import org.jackhuang.hmcl.util.io.FileUtils;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
@@ -25,7 +27,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 /// @param <T> the settings object type
 /// @author Glavo
 @NotNullByDefault
-final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
+final class JsonSettingFile<T extends JsonSetting & JsonSchemaSetting> {
     /// The settings file location.
     private final Path location;
 
@@ -38,6 +40,9 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
     /// The JSON schema supported by the current code.
     private final JsonSchema expectedSchema;
 
+    /// JSON format selected by the settings owner, without loading global launcher settings.
+    private final Gson gson;
+
     /// Creates a default settings object.
     private final Supplier<T> createDefault;
 
@@ -48,17 +53,20 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
     /// @param type the settings object type
     /// @param expectedSchema the JSON schema supported by the current code
     /// @param createDefault creates a default settings object
+    /// @param gson the codec preserving the owner's existing persisted format
     JsonSettingFile(
             Path location,
             String displayName,
             Class<T> type,
             JsonSchema expectedSchema,
-            Supplier<T> createDefault) {
+            Supplier<T> createDefault,
+            Gson gson) {
         this.location = Objects.requireNonNull(location);
         this.displayName = Objects.requireNonNull(displayName);
         this.type = Objects.requireNonNull(type);
         this.expectedSchema = Objects.requireNonNull(expectedSchema);
         this.createDefault = Objects.requireNonNull(createDefault);
+        this.gson = Objects.requireNonNull(gson);
     }
 
     /// Loads the settings file, falling back to migrated data or a default object when absent.
@@ -93,7 +101,7 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
                         return result(createDefault.get(), SettingFileAccess.UNREADABLE);
                     }
 
-                    T deserialized = LauncherSettings.SETTINGS_GSON.<@Nullable T>fromJson(jsonObject, type);
+                    @Nullable T deserialized = gson.fromJson(jsonObject, type);
                     if (deserialized != null) {
                         // Patch-compatible files keep their original schema because unknown members are preserved.
                         if (!schemaResult.preserveSchema() && !expectedSchema.equals(deserialized.getSchema())) {
@@ -137,12 +145,12 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
         return new LoadResult<>(value, access);
     }
 
-    /// Installs an automatic save listener on a settings object.
+    /// Installs automatic persistence until the returned subscription is closed.
     ///
     /// @param value the settings object to observe
-    void installAutoSave(T value) {
-        value.addListener(observable -> {
-            if (value.shouldSaveImmediately(observable)) {
+    Subscription installAutoSave(T value) {
+        return value.onFieldChange(field -> {
+            if (value.shouldSaveImmediately(field)) {
                 save(value);
                 value.setSavePending(false);
             } else {
@@ -159,7 +167,7 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
             value.setBackupOnNextSave(false);
             SettingFileUtils.backupInvalidConfig(location);
         }
-        FileSaver.save(location, LauncherSettings.SETTINGS_GSON.toJson(value, type));
+        FileSaver.save(location, gson.toJson(value, type));
     }
 
     /// Saves a settings object synchronously.
@@ -171,7 +179,7 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
             value.setBackupOnNextSave(false);
             SettingFileUtils.backupInvalidConfig(location);
         }
-        FileUtils.saveSafely(location, LauncherSettings.SETTINGS_GSON.toJson(value, type));
+        FileUtils.saveSafely(location, gson.toJson(value, type));
     }
 
     /// Prepares a settings object for overwriting a detached settings file.
@@ -205,6 +213,6 @@ final class JsonSettingFile<T extends ObservableSetting & JsonSchemaSetting> {
     ///
     /// @param value the loaded settings object
     /// @param access whether the source file may be read and overwritten
-    record LoadResult<T extends ObservableSetting & JsonSchemaSetting>(T value, SettingFileAccess access) {
+    record LoadResult<T extends JsonSetting & JsonSchemaSetting>(T value, SettingFileAccess access) {
     }
 }

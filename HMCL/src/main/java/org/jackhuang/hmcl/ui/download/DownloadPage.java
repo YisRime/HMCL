@@ -2,24 +2,25 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.download;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXButton;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.beans.property.ReadOnlyObjectWrapper;
 import javafx.scene.Node;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.addon.repository.CurseForgeRemoteAddonRepository;
-import org.jackhuang.hmcl.download.*;
-import org.jackhuang.hmcl.download.game.GameRemoteVersion;
+import org.jackhuang.hmcl.application.AddonApplication;
+import org.jackhuang.hmcl.application.DownloadApplication.DownloadVersion;
+import org.jackhuang.hmcl.download.DownloadSource;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLDependencyManager;
-import org.jackhuang.hmcl.game.HMCLGameBuilder;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.task.FileDownloadTask;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -40,7 +41,7 @@ import org.jackhuang.hmcl.ui.wizard.WizardController;
 import org.jackhuang.hmcl.ui.wizard.WizardProvider;
 import org.jackhuang.hmcl.util.FileNameSet;
 import org.jackhuang.hmcl.util.SettingsMap;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
@@ -52,7 +53,6 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.CancellationException;
-import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.Supplier;
 
 import static org.jackhuang.hmcl.ui.FXUtils.runInFX;
@@ -98,7 +98,7 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
                 versionPageNavigator,
                 i18n("install.installer.choose", i18n("install.installer.game")),
                 GameVersionNumber.unknown(),
-                DownloadProviders.getDownloadProvider(),
+                DownloadApplication.getDownloadSource(),
                 GameComponentType.GAME, versionPageNavigator::onGameSelected));
         this.modpackTab = newDownloadListTab(() -> {
             DownloadListPage page = HMCLLocalizedDownloadListPage.ofModPack((downloadProvider, repository, __, modpack, file) -> {
@@ -114,7 +114,7 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
         this.modTab = newDownloadListTab(() -> HMCLLocalizedDownloadListPage.ofMod(FOR_MOD, true));
         this.resourcePackTab = newDownloadListTab(() -> HMCLLocalizedDownloadListPage.ofResourcePack(FOR_RESOURCE_PACK, true));
         this.shaderTab = newDownloadListTab(() -> HMCLLocalizedDownloadListPage.ofShaderPack(FOR_SHADER, true));
-        this.worldTab = newDownloadListTab(() -> new DownloadListPage(RemoteAddon.Type.WORLD, CurseForgeRemoteAddonRepository.getInstance()));
+        this.worldTab = newDownloadListTab(() -> new DownloadListPage(RemoteAddon.Type.WORLD, AddonApplication.getSource(RemoteAddon.Source.CURSEFORGE)));
 
         this.tabController = new TabController(transitionPane,
                 newGameTab,
@@ -125,7 +125,7 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
                 worldTab
         );
 
-        GameDirectoryManager.registerVersionsListener(this::loadVersions);
+        GameDirectoryBindings.registerVersionsListener(this::loadVersions);
 
         tabController.selectTab(newGameTab);
 
@@ -145,13 +145,13 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
     private static TabItem<DownloadListPage> newDownloadListTab(Supplier<DownloadListPage> pageSupplier) {
         return new TabItem<>(() -> {
             DownloadListPage page = pageSupplier.get();
-            page.loadInstance(HMCLGameInstance.Optional.empty(GameDirectoryManager.getSelectedRepository()));
+            page.loadInstance(InstanceReference.empty(GameDirectoryManager.getSelectedRepository()));
             return page;
         });
     }
 
-    public static void download(DownloadProvider downloadProvider, HMCLGameRepository repository, @Nullable GameInstanceID instanceId, RemoteAddon.Version file, String subdirectoryName) {
-        @Nullable HMCLGameInstance instance = instanceId != null
+    public static void download(DownloadSource downloadProvider, ManagedGameRepository repository, @Nullable GameInstanceID instanceId, RemoteAddon.Version file, String subdirectoryName) {
+        @Nullable ManagedGameInstance instance = instanceId != null
                 ? repository.findInstance(instanceId)
                 : repository.getSelectedInstance();
         Path runDirectory = instance != null ? instance.getRunDirectory() : repository.getBaseDirectory();
@@ -169,11 +169,8 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
         Controllers.prompt(i18n("archive.file.name"), (result, handler) -> {
             Path dest = targetPath.resolve(result);
 
-            Controllers.taskDialog(Task.composeAsync(() -> {
-                var task = new FileDownloadTask(downloadProvider.getDownloadCandidates(file.file().url()), dest);
-                task.setName(file.name());
-                return task;
-            }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+            Controllers.taskDialog(DownloadApplication.downloadAddonFile(downloadProvider, file, dest)
+            .whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
                 if (exception != null) {
                     if (!(exception instanceof CancellationException)) {
                         Controllers.dialog(I18n.localizeErrorMessage(exception), i18n("install.failed.downloading"), MessageDialogPane.MessageType.ERROR);
@@ -187,25 +184,25 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
 
     }
 
-    private void loadVersions(HMCLGameRepository repository) {
+    private void loadVersions(ManagedGameRepository repository) {
         listenerHolder = new WeakListenerHolder();
         runInFX(() -> {
             if (repository.getGameDirectory() == GameDirectoryManager.getSelectedGameDirectory()) {
-                listenerHolder.add(FXUtils.onWeakChangeAndOperate(GameDirectoryManager.selectedInstanceProperty(), version -> {
+                listenerHolder.add(FXUtils.onWeakChangeAndOperate(GameDirectoryBindings.selectedInstanceProperty(), version -> {
                     if (modTab.isInitialized()) {
-                        modTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(repository));
+                        modTab.getNode().loadInstance(InstanceReference.empty(repository));
                     }
                     if (modpackTab.isInitialized()) {
-                        modpackTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(repository));
+                        modpackTab.getNode().loadInstance(InstanceReference.empty(repository));
                     }
                     if (resourcePackTab.isInitialized()) {
-                        resourcePackTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(repository));
+                        resourcePackTab.getNode().loadInstance(InstanceReference.empty(repository));
                     }
                     if (shaderTab.isInitialized()) {
-                        shaderTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(repository));
+                        shaderTab.getNode().loadInstance(InstanceReference.empty(repository));
                     }
                     if (worldTab.isInitialized()) {
-                        worldTab.getNode().loadInstance(HMCLGameInstance.Optional.empty(repository));
+                        worldTab.getNode().loadInstance(InstanceReference.empty(repository));
                     }
                 }));
             }
@@ -282,25 +279,23 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
         }
 
         public void onGameSelected() {
-            HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
+            ManagedGameRepository repository = GameDirectoryManager.getSelectedRepository();
             if (repository.isLoaded()) {
-                Controllers.getDecorator().startWizard(new VanillaInstallWizardProvider(repository, (GameRemoteVersion) settings.get("game")), i18n("install.new_game"));
+                Controllers.getDecorator().startWizard(new VanillaInstallWizardProvider(repository, (DownloadVersion) settings.get("game")), i18n("install.new_game"));
             }
         }
 
     }
 
     private static class VanillaInstallWizardProvider implements WizardProvider {
-        private final HMCLGameRepository repository;
-        private final HMCLDependencyManager dependencyManager;
-        private final DownloadProvider downloadProvider;
-        private final GameRemoteVersion gameVersion;
+        private final ManagedGameRepository repository;
+        private final DownloadSource downloadProvider;
+        private final DownloadVersion gameVersion;
 
-        public VanillaInstallWizardProvider(HMCLGameRepository repository, GameRemoteVersion gameVersion) {
+        public VanillaInstallWizardProvider(ManagedGameRepository repository, DownloadVersion gameVersion) {
             this.repository = repository;
             this.gameVersion = gameVersion;
-            this.downloadProvider = DownloadProviders.getDownloadProvider();
-            this.dependencyManager = repository.getDependency(downloadProvider);
+            this.downloadProvider = DownloadApplication.getDownloadSource();
         }
 
         @Override
@@ -322,43 +317,22 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
                 throw new IllegalStateException("Instance ID is not set");
             }
 
-            String selectedGameVersion = ((ComponentRemoteVersion) settings.get(GameComponentType.GAME.getPatchId()))
-                    .getGameVersion().toString();
-            @Unmodifiable List<ComponentRemoteVersion> components = settings.asStringMap().entrySet().stream()
+            DownloadVersion selectedGame = (DownloadVersion) settings.get(GameComponentType.GAME.getPatchId());
+            String selectedGameVersion = selectedGame.gameVersion().toString();
+            @Unmodifiable List<DownloadVersion> components = settings.asStringMap().entrySet().stream()
                     .filter(entry -> !GameComponentType.GAME.getPatchId().equals(entry.getKey()))
                     .map(Map.Entry::getValue)
-                    .filter(ComponentRemoteVersion.class::isInstance)
-                    .map(ComponentRemoteVersion.class::cast)
+                    .filter(DownloadVersion.class::isInstance)
+                    .map(DownloadVersion.class::cast)
                     .toList();
             boolean modded = GameComponentType.MOD_LOADERS.stream()
-                    .anyMatch(componentType -> settings.get(componentType.getPatchId()) instanceof ComponentRemoteVersion);
+                    .anyMatch(componentType -> settings.get(componentType.getPatchId()) instanceof DownloadVersion);
             boolean isolated = repository.shouldIsolateNewInstance(modded);
 
-            AtomicReference<@Nullable HMCLGameBuilder> builderReference = new AtomicReference<>();
-            settings.put(TaskCleanup.KEY, () -> {
-                @Nullable HMCLGameBuilder builder = builderReference.get();
-                if (builder != null)
-                    builder.abort();
-            });
-
-            return Task.composeAsync(() -> {
-                try (HMCLGameBuilder builder = dependencyManager.newGameBuilder(instanceId)) {
-                    builderReference.set(builder);
-                    builder.component(GameComponentType.GAME, selectedGameVersion);
-                    components.forEach(builder::component);
-                    if (isolated) {
-                        builder.enableIsolation();
-                    }
-
-                    Task<?> buildTask = builder.buildAsync();
-                    buildTask.onDone().register(event -> {
-                        if (!event.isFailed()) {
-                            runInFX(() -> repository.setSelectedInstance(repository.getInstance(instanceId)));
-                        }
-                    });
-                    return buildTask;
-                }
-            });
+            DownloadApplication.GameInstallation installation = DownloadApplication.installGame(
+                    repository, instanceId, selectedGameVersion, components, isolated);
+            settings.put(TaskCleanup.KEY, installation::abort);
+            return installation.task();
         }
 
         @Override
@@ -374,7 +348,7 @@ public class DownloadPage extends DecoratorAnimatedPage implements DecoratorPage
         public Node createPage(WizardController controller, int step, SettingsMap settings) {
             switch (step) {
                 case 0:
-                    return new InstallersPage(controller, repository, ((ComponentRemoteVersion) controller.getSettings().get("game")).getGameVersion(), downloadProvider);
+                    return new InstallersPage(controller, repository, ((DownloadVersion) controller.getSettings().get("game")).gameVersion(), downloadProvider);
                 default:
                     throw new IllegalStateException("error step " + step + ", settings: " + settings + ", pages: " + controller.getPages());
             }

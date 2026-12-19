@@ -149,7 +149,7 @@ public final class LegacyGameSettingsMigrator {
                         && getLegacyGameDirType(legacySettingJson, GameDirectoryType.ROOT_FOLDER) == GameDirectoryType.ROOT_FOLDER
                         && StringUtils.isNotBlank(parentSetting.runningDirectoryProperty().getValue())) {
                     setting.runningDirectoryProperty().setValue(baseDirectory.toString());
-                    setting.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                    setting.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
                 }
             }
             return new InstanceMigrationResult(file, receiptLocation, setting);
@@ -213,14 +213,14 @@ public final class LegacyGameSettingsMigrator {
                 && parentSetting != null
                 && parentSetting.defaultIsolationTypeProperty().getValue() == DefaultIsolationType.ALWAYS
                 && StringUtils.isBlank(parentSetting.runningDirectoryProperty().getValue())) {
-            target.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+            target.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
         }
         if (source != null && !inheritsLegacyParent) {
             copyCommonProperties(source, target, detectedJavaFactory);
             if (getLegacyGameDirType(source, GameDirectoryType.ROOT_FOLDER) != GameDirectoryType.ROOT_FOLDER) {
-                target.getOverrideProperties().add(GameSettings.PROPERTY_RUNNING_DIRECTORY);
+                target.setOverridden(GameSettings.PROPERTY_RUNNING_DIRECTORY, true);
             }
-            target.getOverrideProperties().addAll(List.of(
+            target.addOverrides(List.of(
                     GameSettings.PROPERTY_JAVA_TYPE,
                     GameSettings.PROPERTY_CUSTOM_JAVA_VERSION,
                     GameSettings.PROPERTY_CUSTOM_JAVA_PATH,

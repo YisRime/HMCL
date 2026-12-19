@@ -8,7 +8,8 @@ import javafx.scene.Node;
 import javafx.scene.control.ScrollPane;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.Metadata;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.ScrollUtils;
 import org.jackhuang.hmcl.ui.construct.ComponentList;
@@ -51,7 +52,7 @@ public class HelpPage extends SpinnerPane {
     private void loadHelp() {
         showSpinner();
         Task.supplyAsync(() -> HttpRequest.GET(Metadata.DOCS_URL + "/index.json").getJson(listTypeOf(HelpCategory.class)))
-            .whenCompleteAsync(Schedulers.javafx(), (helpCategories, exception) -> {
+            .whenCompleteAsync(FXExecutors.executor(), (helpCategories, exception) -> {
                 if (exception != null) {
                     LOG.warning("Failed to load help page: ", exception);
                     showLoadFailure();

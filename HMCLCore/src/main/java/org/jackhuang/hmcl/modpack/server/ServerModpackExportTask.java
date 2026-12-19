@@ -2,7 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.modpack.server;
 
-import org.jackhuang.hmcl.game.DefaultGameInstance;
+import org.jackhuang.hmcl.game.GameInstance;
 import org.jackhuang.hmcl.game.GameComponentAnalyzer;
 import org.jackhuang.hmcl.game.GameComponentType;
 import org.jackhuang.hmcl.modpack.ModAdviser;
@@ -30,7 +30,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 @NotNullByDefault
 public class ServerModpackExportTask extends Task<Void> {
     /// The fixed instance snapshot exported by this task.
-    private final DefaultGameInstance instance;
+    private final GameInstance instance;
 
     /// The validated export configuration.
     private final ModpackExportInfo exportInfo;
@@ -43,7 +43,7 @@ public class ServerModpackExportTask extends Task<Void> {
     /// @param instance    the registered instance snapshot to export
     /// @param exportInfo  the export configuration
     /// @param modpackFile the archive to write
-    public ServerModpackExportTask(DefaultGameInstance instance, ModpackExportInfo exportInfo, Path modpackFile) {
+    public ServerModpackExportTask(GameInstance instance, ModpackExportInfo exportInfo, Path modpackFile) {
         this.instance = instance;
         this.exportInfo = exportInfo.validate();
         this.modpackFile = modpackFile;

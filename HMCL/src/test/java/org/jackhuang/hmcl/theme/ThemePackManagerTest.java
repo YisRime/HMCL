@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.theme;
 
+import org.glavo.monetfx.Brightness;
 import org.jackhuang.hmcl.setting.BackgroundType;
 import org.jackhuang.hmcl.setting.LauncherSettings;
 import org.jackhuang.hmcl.setting.SettingsManager;
@@ -72,7 +73,13 @@ public final class ThemePackManagerTest {
             launcherSettingsField.set(null, launcherSettings);
 
             ThemePackManager.ExportedThemePack exported =
-                    ThemePackManager.createCurrent("example.export", "1.0", "Example", "Tester");
+                    ThemePackManager.createCurrent(
+                            "example.export",
+                            "1.0",
+                            "Example",
+                            "Tester",
+                            new ThemeResolveContext(Brightness.DEFAULT, "windows", "en"),
+                            ThemeColor.DEFAULT);
             Theme theme = exported.manifest().themes().get(0);
             ThemeBackgroundSettings background = Objects.requireNonNull(theme.appearance().background());
             ThemeBackground.Image image = assertInstanceOf(ThemeBackground.Image.class, background.source());
@@ -127,11 +134,17 @@ public final class ThemePackManagerTest {
             launcherSettings.networkBackgroundImageUrlProperty().set(
                     "http://127.0.0.1:" + server.getLocalPort() + "/wallpaper.png");
             launcherSettings.networkBackgroundImageCachePolicyProperty().set(NetworkBackgroundImageCachePolicy.DISABLED);
-            launcherSettings.getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_BACKGROUND);
+            launcherSettings.setThemeAppearanceOverridden(LauncherSettings.THEME_APPEARANCE_BACKGROUND, true);
             launcherSettingsField.set(null, launcherSettings);
 
             ThemePackManager.ExportedThemePack exported =
-                    ThemePackManager.createCurrent("example.export", "1.0", "Example", "Tester");
+                    ThemePackManager.createCurrent(
+                            "example.export",
+                            "1.0",
+                            "Example",
+                            "Tester",
+                            new ThemeResolveContext(Brightness.DEFAULT, "windows", "en"),
+                            ThemeColor.DEFAULT);
             try {
                 Theme theme = exported.manifest().themes().get(0);
                 ThemeBackgroundSettings background = Objects.requireNonNull(theme.appearance().background());

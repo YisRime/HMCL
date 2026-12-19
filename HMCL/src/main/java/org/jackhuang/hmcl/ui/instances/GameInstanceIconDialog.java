@@ -9,7 +9,7 @@ import javafx.scene.control.Label;
 import javafx.scene.image.ImageView;
 import javafx.scene.layout.FlowPane;
 import javafx.stage.FileChooser;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.setting.GameSettings;
 import org.jackhuang.hmcl.setting.GameInstanceIconType;
 import org.jackhuang.hmcl.ui.Controllers;
@@ -27,11 +27,11 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public class GameInstanceIconDialog extends JFXDialogLayout {
-    private final HMCLGameInstance gameInstance;
+    private final ManagedGameInstance gameInstance;
     private final Runnable onFinish;
     private final GameSettings.@Nullable Instance setting;
 
-    public GameInstanceIconDialog(HMCLGameInstance gameInstance, Runnable onFinish) {
+    public GameInstanceIconDialog(ManagedGameInstance gameInstance, Runnable onFinish) {
         this.gameInstance = gameInstance;
         this.onFinish = onFinish;
         this.setting = gameInstance.getSettingsOrCreate();
@@ -96,7 +96,7 @@ public class GameInstanceIconDialog extends JFXDialogLayout {
     }
 
     private Node createIcon(GameInstanceIconType type) {
-        ImageView imageView = new ImageView(type.getIcon());
+        ImageView imageView = new ImageView(InstanceIcons.bundled(type));
         imageView.setMouseTransparent(true);
         RipplerContainer container = new RipplerContainer(imageView);
         FXUtils.setLimitWidth(container, 36);
@@ -111,7 +111,7 @@ public class GameInstanceIconDialog extends JFXDialogLayout {
     }
 
     protected void onAccept() {
-        // Icon file / settings.iconProperty updates already invalidate iconImageProperty.
+        // Icon file and settings changes publish through the instance's neutral icon state.
         onFinish.run();
         fireEvent(new DialogCloseEvent());
     }

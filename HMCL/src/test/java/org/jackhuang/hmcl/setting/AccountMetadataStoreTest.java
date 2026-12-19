@@ -237,13 +237,15 @@ public final class AccountMetadataStoreTest {
                     "test account metadata",
                     AccountMetadataStore.class,
                     AccountMetadataStore.CURRENT_SCHEMA,
-                    AccountMetadataStore::new);
+                    AccountMetadataStore::new,
+                    LauncherSettings.SETTINGS_GSON);
             JsonSettingFile<AccountPrivateData> privateDataFile = new JsonSettingFile<>(
                     privateDataPath,
                     "test account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Object privateDataStore = accountPrivateDataStore(privateData, privateDataFile);
             Method saveMethod = saveAccountMetadataStoreMethod();
 
@@ -289,14 +291,16 @@ public final class AccountMetadataStoreTest {
                     "test account metadata",
                     AccountMetadataStore.class,
                     AccountMetadataStore.CURRENT_SCHEMA,
-                    AccountMetadataStore::new);
+                    AccountMetadataStore::new,
+                    LauncherSettings.SETTINGS_GSON);
             AccountPrivateData privateData = new AccountPrivateData();
             JsonSettingFile<AccountPrivateData> privateDataFile = new JsonSettingFile<>(
                     privateDataPath,
                     "test account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Method overwriteMethod = backupAndOverwriteAccountMetadataStoreMethod();
 
             InvocationTargetException exception = assertThrows(InvocationTargetException.class,
@@ -338,7 +342,8 @@ public final class AccountMetadataStoreTest {
                     "test local account metadata",
                     AccountMetadataStore.class,
                     AccountMetadataStore.CURRENT_SCHEMA,
-                    AccountMetadataStore::new);
+                    AccountMetadataStore::new,
+                    LauncherSettings.SETTINGS_GSON);
 
             AccountPrivateData localPrivateData = new AccountPrivateData();
             JsonSettingFile<AccountPrivateData> localPrivateDataFile = new JsonSettingFile<>(
@@ -346,7 +351,8 @@ public final class AccountMetadataStoreTest {
                     "test local account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Object localPrivateDataStore = accountPrivateDataStore(localPrivateData, localPrivateDataFile);
 
             AccountPrivateData userPrivateData = new AccountPrivateData();
@@ -356,7 +362,8 @@ public final class AccountMetadataStoreTest {
                     "test user account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Object userPrivateDataStore = accountPrivateDataStore(userPrivateData, userPrivateDataFile);
             Method updateMethod = updateAccountMetadataStoreMethod();
 
@@ -401,7 +408,8 @@ public final class AccountMetadataStoreTest {
                     "test account metadata",
                     AccountMetadataStore.class,
                     AccountMetadataStore.CURRENT_SCHEMA,
-                    AccountMetadataStore::new);
+                    AccountMetadataStore::new,
+                    LauncherSettings.SETTINGS_GSON);
 
             AccountPrivateData privateData = new AccountPrivateData();
             privateData.putPrivateData(deletedAccountID, deletedPrivateData);
@@ -410,7 +418,8 @@ public final class AccountMetadataStoreTest {
                     "test account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Object privateDataStore = accountPrivateDataStore(privateData, privateDataFile);
             Method updateMethod = updateAccountMetadataStoreMethod();
 
@@ -453,7 +462,8 @@ public final class AccountMetadataStoreTest {
                     "test user account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Object userPrivateDataStore = accountPrivateDataStore(userPrivateData, userPrivateDataFile);
 
             AccountPrivateData localPrivateData = new AccountPrivateData();
@@ -463,7 +473,8 @@ public final class AccountMetadataStoreTest {
                     "test account private data",
                     AccountPrivateData.class,
                     AccountPrivateData.CURRENT_SCHEMA,
-                    AccountPrivateData::new);
+                    AccountPrivateData::new,
+                    LauncherSettings.SETTINGS_GSON);
             Object localPrivateDataStore = accountPrivateDataStore(localPrivateData, localPrivateDataFile);
             Object update = accountPrivateDataUpdate(
                     List.of(migratedAccountID),

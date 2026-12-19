@@ -2,8 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.addon.mod;
 
-import javafx.beans.property.ReadOnlyBooleanProperty;
-import javafx.beans.property.ReadOnlyBooleanWrapper;
 import org.jackhuang.hmcl.addon.AddonLoader;
 import org.jackhuang.hmcl.addon.LocalAddonFile;
 import org.jackhuang.hmcl.addon.LocalAddonManager;
@@ -12,6 +10,8 @@ import org.jackhuang.hmcl.image.ImageLoader;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.CompressingUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -39,12 +39,15 @@ public final class LocalModFile extends LocalAddonFile<LocalModFile> {
     private final String url;
     private final String fileName;
     private final String logoPath;
-    private final ReadOnlyBooleanWrapper activeProperty;
+    /// Enabled state, updated only after the corresponding file operation succeeds.
+    private final MutableState<Boolean> activeState;
 
+    /// Creates a mod file with empty optional display metadata.
     public LocalModFile(ModManager modManager, LocalMod mod, Path file, String name, Description description) {
         this(modManager, mod, file, name, description, "", "", "", "", "");
     }
 
+    /// Captures metadata and derives the initial enabled state from the file name.
     public LocalModFile(ModManager modManager, LocalMod mod, Path file, String name, Description description, String authors, String version, String gameVersion, String url, String logoPath) {
         super();
         this.modManager = modManager;
@@ -58,7 +61,7 @@ public final class LocalModFile extends LocalAddonFile<LocalModFile> {
         this.url = url;
         this.logoPath = logoPath;
 
-        activeProperty = new ReadOnlyBooleanWrapper(this, "active", !modManager.isDisabled(file));
+        activeState = new MutableState<>(!modManager.isDisabled(file));
 
         fileName = FileUtils.getNameWithoutExtension(LocalAddonManager.getLocalAddonName(file));
 
@@ -132,14 +135,17 @@ public final class LocalModFile extends LocalAddonFile<LocalModFile> {
         }
     }
 
-    public ReadOnlyBooleanProperty activeProperty() {
-        return activeProperty.getReadOnlyProperty();
+    /// Returns read-only enabled state; notifications do not require a UI toolkit.
+    public State<Boolean> activeState() {
+        return activeState.view();
     }
 
+    /// Returns whether this file is enabled.
     public boolean isActive() {
-        return activeProperty.get();
+        return activeState.get();
     }
 
+    /// Renames the file before publishing its enabled state; failed operations leave state unchanged.
     public void setActive(boolean active) throws IOException {
         if (isOld() || active == isActive()) {
             return;
@@ -147,7 +153,7 @@ public final class LocalModFile extends LocalAddonFile<LocalModFile> {
 
         Path path = file.toAbsolutePath();
         file = active ? modManager.enableMod(path) : modManager.disableMod(path);
-        activeProperty.set(active);
+        activeState.set(active);
     }
 
     @Override

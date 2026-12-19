@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.*;
 import javafx.animation.PauseTransition;
 import javafx.application.Platform;
@@ -24,13 +27,13 @@ import javafx.scene.image.Image;
 import javafx.scene.input.MouseEvent;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.image.ImageLoaders;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
 import org.jackhuang.hmcl.server.Server;
-import org.jackhuang.hmcl.server.ServersDatFile;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
+import org.jackhuang.hmcl.application.ServerApplication;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
@@ -39,7 +42,7 @@ import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.util.Base64Utils;
 import org.jackhuang.hmcl.util.ServerAddress;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.javafx.Subscription;
+import org.jackhuang.hmcl.ui.binding.FXSubscription;
 import org.jetbrains.annotations.NotNull;
 import org.jetbrains.annotations.Nullable;
 
@@ -82,14 +85,14 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
     private final BooleanProperty showAll = new SimpleBooleanProperty(this, "showAll", false);
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
     private final Lock handleLock = new ReentrantLock();
-    private @Nullable HMCLGameInstance gameInstance;
-    private volatile Map<Path, Set<HMCLGameInstance>> holdInstancesMap = new HashMap<>();
-    private volatile Map<Path, ServersDatFile> serversDatFiles = new HashMap<>();
+    private @Nullable ManagedGameInstance gameInstance;
+    private volatile Map<Path, Set<ManagedGameInstance>> holdInstancesMap = new HashMap<>();
+    private volatile Map<Path, ServerApplication.ServersFile> serversDatFiles = new HashMap<>();
     private List<ServerListItem> serverListEntries = new ArrayList<>();
 
     private int refreshCount = 0;
 
-    public ServersPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public ServersPage(ObservableValue<? extends InstanceReference> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
 
         showAll.addListener(e -> updateServerList());
@@ -216,7 +219,7 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
         return FXUtils.newBuiltinImage("/assets/img/unknown_server.png");
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
+    public void loadInstance(InstanceReference instance) {
         this.gameInstance = instance.instance();
         refresh();
     }
@@ -229,7 +232,7 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
 
         var stream = serverListEntries.stream();
         if (!showAll.get()) {
-            stream = stream.filter(entry -> entry.storageEntry.getServersDatFile().getFile().equals(gameInstance.getServersDatFilePath()));
+            stream = stream.filter(entry -> entry.storageEntry.getFile().equals(gameInstance.getServersDatFilePath()));
         }
 
         sourceItems.setAll(stream.toList());
@@ -240,32 +243,32 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
             return;
 
         int currentRefresh = ++refreshCount;
-        HMCLGameInstance gameInstance = this.gameInstance;
+        ManagedGameInstance gameInstance = this.gameInstance;
 
         setLoading(true);
         Task.supplyAsync(Schedulers.io(), () -> {
             handleLock.lock();
             try {
                 Set<Path> errorPath = new HashSet<>();
-                Map<Path, ServersDatFile> serversDatFiles = new HashMap<>();
-                Map<Path, Set<HMCLGameInstance>> holdInstancesMap = new HashMap<>();
+                Map<Path, ServerApplication.ServersFile> serversDatFiles = new HashMap<>();
+                Map<Path, Set<ManagedGameInstance>> holdInstancesMap = new HashMap<>();
 
                 List<ServerListItem> collectList = new ArrayList<>();
 
-                for (HMCLGameInstance instance : gameInstance.getRepository().getSnapshot().getInstances()) {
+                for (ManagedGameInstance instance : gameInstance.getRepository().getSnapshot().getInstances()) {
                     Path serversDatFilePath = instance.getServersDatFilePath();
                     if (errorPath.contains(serversDatFilePath)) {
                         continue;
                     }
 
-                    Set<HMCLGameInstance> holdInstances = holdInstancesMap.computeIfAbsent(serversDatFilePath, key -> new LinkedHashSet<>());
+                    Set<ManagedGameInstance> holdInstances = holdInstancesMap.computeIfAbsent(serversDatFilePath, key -> new LinkedHashSet<>());
                     holdInstances.add(instance);
 
                     if (!serversDatFiles.containsKey(serversDatFilePath)) {
                         try {
-                            var serversDatFile = new ServersDatFile(serversDatFilePath);
+                            var serversDatFile = ServerApplication.load(serversDatFilePath);
                             serversDatFiles.put(serversDatFilePath, serversDatFile);
-                            for (ServersDatFile.ServerEntry serverEntry : serversDatFile.getEntries()) {
+                            for (ServerApplication.ServerEntry serverEntry : serversDatFile.getEntries()) {
                                 if (!serverEntry.getServer().isHidden()) {
                                     collectList.add(new ServerListItem(serverEntry, holdInstances));
                                 }
@@ -283,7 +286,7 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
             } finally {
                 handleLock.unlock();
             }
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (refreshCount != currentRefresh) {
                 // A newer refresh task is running, discard this result
                 return;
@@ -304,29 +307,29 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
         if (gameInstance != null) {
             addServerToInstance(server, gameInstance);
         } else {
-            HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
-            HMCLGameInstance instance = repository.getSelectedInstance();
+            ManagedGameRepository repository = GameDirectoryManager.getSelectedRepository();
+            ManagedGameInstance instance = repository.getSelectedInstance();
             if (instance != null) {
                 addServerToInstance(server, instance);
             }
         }
     }
 
-    public void addServerToInstance(Server server, @NotNull HMCLGameInstance toInstance) {
-        ServersDatFile serversDatFile = serversDatFiles.get(toInstance.getServersDatFilePath());
+    public void addServerToInstance(Server server, @NotNull ManagedGameInstance toInstance) {
+        ServerApplication.ServersFile serversDatFile = serversDatFiles.get(toInstance.getServersDatFilePath());
         if (serversDatFile != null) {
             addServerToServersDatFile(server, serversDatFile, toInstance);
             return;
         }
 
         Task.supplyAsync(Schedulers.io(), () ->
-                new ServersDatFile(toInstance.getServersDatFilePath())
-        ).whenCompleteAsync(Schedulers.javafx(), (datFile, exception) -> {
+                ServerApplication.load(toInstance.getServersDatFilePath())
+        ).whenCompleteAsync(FXExecutors.executor(), (datFile, exception) -> {
             if (exception != null) {
                 LOG.warning("Failed to load servers from dat file: " + toInstance.getServersDatFilePath(), exception);
             }
 
-            ServersDatFile dirt = serversDatFiles.get(toInstance.getServersDatFilePath());
+            ServerApplication.ServersFile dirt = serversDatFiles.get(toInstance.getServersDatFilePath());
             if (dirt != null) {
                 addServerToServersDatFile(server, dirt, toInstance);
                 return;
@@ -338,7 +341,7 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
         }).start();
     }
 
-    public void addServerToServersDatFile(Server server, @NotNull ServersDatFile serversDatFile, @NotNull HMCLGameInstance toInstance) {
+    public void addServerToServersDatFile(Server server, @NotNull ServerApplication.ServersFile serversDatFile, @NotNull ManagedGameInstance toInstance) {
         Task.supplyAsync(Schedulers.io(), () -> {
             handleLock.lock();
             try {
@@ -346,24 +349,24 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
             } finally {
                 handleLock.unlock();
             }
-        }).whenCompleteAsync(Schedulers.javafx(), (serverEntry, exception) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (serverEntry, exception) -> {
             if (exception != null) {
                 LOG.warning("Failed to save server data.", exception);
             }
 
-            if (exception instanceof ServersDatFile.FileModifiedExternalException e) {
+            if (exception instanceof ServerApplication.FileModifiedExternalException e) {
                 showModifiedErrorDialog(e);
                 return;
             }
 
-            if (exception instanceof IllegalStateException e) {
+            if (exception instanceof ServerApplication.EntryStateException e) {
                 showModifiedErrorDialog(e);
                 return;
             }
 
             if (serverEntry != null) {
-                Set<HMCLGameInstance> holdInstances = holdInstancesMap.computeIfAbsent(serverEntry.getServersDatFile().getFile(), path -> {
-                    LinkedHashSet<HMCLGameInstance> set = new LinkedHashSet<>();
+                Set<ManagedGameInstance> holdInstances = holdInstancesMap.computeIfAbsent(serverEntry.getFile(), path -> {
+                    LinkedHashSet<ManagedGameInstance> set = new LinkedHashSet<>();
                     set.add(toInstance);
                     return set;
                 });
@@ -389,17 +392,17 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
                             .withIcon(newServer.getIcon())
                     );
                     return item.storageEntry.getServer();
-                }).whenCompleteAsync(Schedulers.javafx(), (updatedServer, exception) -> {
+                }).whenCompleteAsync(FXExecutors.executor(), (updatedServer, exception) -> {
                     if (exception != null) {
                         LOG.warning("Failed to save server data.", exception);
                     }
 
-                    if (exception instanceof ServersDatFile.FileModifiedExternalException e) {
+                    if (exception instanceof ServerApplication.FileModifiedExternalException e) {
                         showModifiedErrorDialog(e);
                         return;
                     }
 
-                    if (exception instanceof IllegalStateException e) {
+                    if (exception instanceof ServerApplication.EntryStateException e) {
                         showModifiedErrorDialog(e);
                         return;
                     }
@@ -428,24 +431,24 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
                         try {
                             item.storageEntry.delete();
                             result.add(item);
-                        } catch (ServersDatFile.FileModifiedExternalException | IllegalStateException e) {
+                        } catch (ServerApplication.FileModifiedExternalException | ServerApplication.EntryStateException e) {
                             throw e;
                         } catch (IOException e) {
                             LOG.error("Failed to delete server entry.", e);
                         }
                     }
                     return result;
-                }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                     if (exception != null) {
                         LOG.warning("Failed to delete server data.", exception);
                     }
 
-                    if (exception instanceof ServersDatFile.FileModifiedExternalException e) {
+                    if (exception instanceof ServerApplication.FileModifiedExternalException e) {
                         showModifiedErrorDialog(e);
                         return;
                     }
 
-                    if (exception instanceof IllegalStateException e) {
+                    if (exception instanceof ServerApplication.EntryStateException e) {
                         showModifiedErrorDialog(e);
                         return;
                     }
@@ -459,14 +462,14 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
         );
     }
 
-    private void showModifiedErrorDialog(@NotNull ServersDatFile.FileModifiedExternalException e) {
+    private void showModifiedErrorDialog(@NotNull ServerApplication.FileModifiedExternalException e) {
         Controllers.dialog(new MessageDialogPane.Builder(i18n("server.manage.file.error.external"), null, MessageDialogPane.MessageType.ERROR)
                 .addCancel(i18n("button.refresh"), this::refresh)
                 .build()
         );
     }
 
-    private void showModifiedErrorDialog(@NotNull IllegalStateException e) {
+    private void showModifiedErrorDialog(@NotNull ServerApplication.EntryStateException e) {
         Controllers.dialog(new MessageDialogPane.Builder(i18n("server.manage.file.error.state"), null, MessageDialogPane.MessageType.ERROR)
                 .addCancel(i18n("button.refresh"), this::refresh)
                 .build()
@@ -770,11 +773,11 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
     }
 
     public static final class ServerListItem {
-        private final @NotNull ServersDatFile.ServerEntry storageEntry;
-        private final @NotNull Set<HMCLGameInstance> holdInstances;
+        private final @NotNull ServerApplication.ServerEntry storageEntry;
+        private final @NotNull Set<ManagedGameInstance> holdInstances;
         private final Image serverFaviconImage;
 
-        public ServerListItem(@NotNull ServersDatFile.ServerEntry storageEntry, @NotNull Set<HMCLGameInstance> holdInstances) {
+        public ServerListItem(@NotNull ServerApplication.ServerEntry storageEntry, @NotNull Set<ManagedGameInstance> holdInstances) {
             this.storageEntry = storageEntry;
             this.holdInstances = holdInstances;
             this.serverFaviconImage = parseServerFaviconImageOrDefault(getServer().getIcon());
@@ -799,8 +802,8 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
 
         private final Tooltip statusBtnTooltip = new Tooltip();
 
-        private Subscription serverStatusResultValueSubscription;
-        private Subscription serverStatusPingingValueSubscription;
+        private FXSubscription serverStatusResultValueSubscription;
+        private FXSubscription serverStatusPingingValueSubscription;
 
         public ServerCell(ListView<ServerListItem> listView, ServersPage page) {
             super(listView);
@@ -879,7 +882,7 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
                 contentLine2AddressMaskPane.set(item.getServer().getIp());
 
                 List<String> tags = new ArrayList<>();
-                for (HMCLGameInstance checkInstance : item.holdInstances) {
+                for (ManagedGameInstance checkInstance : item.holdInstances) {
                     if (checkInstance.equals(gameInstance)) {
                         tags.add(0, i18n("server.tag.hold.current"));
                     } else {
@@ -919,7 +922,7 @@ public class ServersPage extends ListPaneBase<ServersPage.ServerListItem> {
                     )
             );
             if (page.gameInstance != null) {
-                copyToInstanceMenuItem.setDisable(holder.storageEntry.getServersDatFile().getFile().equals(page.gameInstance.getServersDatFilePath()));
+                copyToInstanceMenuItem.setDisable(holder.storageEntry.getFile().equals(page.gameInstance.getServersDatFilePath()));
             }
 
             JFXPopup.PopupVPosition vPosition = determineOptimalPopupPosition(this, popup);

@@ -4,17 +4,20 @@ package org.jackhuang.hmcl.setting;
 
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableList;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonSerializable;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.NotNullByDefault;
+import org.jetbrains.annotations.Unmodifiable;
 
+import java.util.ArrayList;
+import java.util.Collection;
+import java.util.List;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// Stores per-workspace authlib-injector authentication servers.
 ///
@@ -25,7 +28,7 @@ import java.util.Objects;
 @JsonAdapter(AuthlibInjectorServerList.Adapter.class)
 @NotNullByDefault
 @JsonSerializable
-public final class AuthlibInjectorServerList extends ObservableSetting implements JsonSchemaSetting {
+public final class AuthlibInjectorServerList extends JsonSetting implements JsonSchemaSetting {
     /// The LittleSkin Yggdrasil API endpoint bundled into newly created server lists.
     public static final String LITTLE_SKIN_URL = "https://littleskin.cn/api/yggdrasil/";
 
@@ -36,7 +39,7 @@ public final class AuthlibInjectorServerList extends ObservableSetting implement
     /// Creates an empty authlib-injector server list.
     public AuthlibInjectorServerList() {
         tracker.markDirty(schema);
-        register();
+        registerStates();
     }
 
     /// Creates the default authlib-injector server list for a newly created file.
@@ -48,18 +51,16 @@ public final class AuthlibInjectorServerList extends ObservableSetting implement
 
     /// Adds the bundled LittleSkin server when it is not already present.
     public void addLittleSkinIfAbsent() {
-        if (getServers().stream().noneMatch(server -> LITTLE_SKIN_URL.equals(server.getUrl()))) {
-            getServers().add(new AuthlibInjectorServer(LITTLE_SKIN_URL));
-        }
+        addServer(new AuthlibInjectorServer(LITTLE_SKIN_URL));
     }
 
     /// The schema used by this authlib-injector server list file.
     @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-    private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+    private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-    /// Returns the schema property.
-    public ObjectProperty<JsonSchema> schemaProperty() {
-        return schema;
+    /// Returns read-only schema state.
+    public State<JsonSchema> schemaState() {
+        return schema.view();
     }
 
     /// Returns the schema used by this authlib-injector server list file.
@@ -106,16 +107,51 @@ public final class AuthlibInjectorServerList extends ObservableSetting implement
 
     /// Authlib-injector authentication servers available for account login.
     @SerializedName("servers")
-    private final ObservableList<AuthlibInjectorServer> servers =
-            FXCollections.observableArrayList();
+    private final MutableState<@Unmodifiable List<AuthlibInjectorServer>> servers = new MutableState<>(List.of());
 
-    /// Returns authlib-injector authentication servers available for account login.
-    public ObservableList<AuthlibInjectorServer> getServers() {
-        return servers;
+    /// Returns an immutable snapshot of configured endpoints; derived metadata is persisted separately.
+    public @Unmodifiable List<AuthlibInjectorServer> getServers() {
+        return servers.get();
+    }
+
+    /// Returns read-only configured endpoint state.
+    public State<@Unmodifiable List<AuthlibInjectorServer>> serversState() {
+        return servers.view();
+    }
+
+    /// Adds an endpoint when its normalized URL is absent, returning whether membership changed.
+    public boolean addServer(AuthlibInjectorServer server) {
+        AtomicBoolean added = new AtomicBoolean();
+        servers.update(current -> {
+            if (current.contains(server))
+                return current;
+            List<AuthlibInjectorServer> updated = new ArrayList<>(current);
+            updated.add(server);
+            added.set(true);
+            return List.copyOf(updated);
+        });
+        return added.get();
+    }
+
+    /// Removes the matching endpoint, returning whether membership changed.
+    public boolean removeServer(AuthlibInjectorServer server) {
+        AtomicBoolean removed = new AtomicBoolean();
+        servers.update(current -> {
+            List<AuthlibInjectorServer> updated = new ArrayList<>(current);
+            removed.set(updated.remove(server));
+            return removed.get() ? List.copyOf(updated) : current;
+        });
+        return removed.get();
+    }
+
+    /// Replaces the configured endpoints with an immutable copy, preserving persisted order.
+    public void setServers(Collection<AuthlibInjectorServer> values) {
+        servers.set(List.copyOf(values));
     }
 
     /// JSON adapter for [AuthlibInjectorServerList].
-    public static final class Adapter extends ObservableSetting.Adapter<AuthlibInjectorServerList> {
+    @NotNullByDefault
+    public static final class Adapter extends JsonSetting.Adapter<AuthlibInjectorServerList> {
         /// Creates an empty authlib-injector server list for deserialization.
         @Override
         protected AuthlibInjectorServerList createInstance() {

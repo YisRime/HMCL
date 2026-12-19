@@ -17,19 +17,17 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.auth.Account;
-import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorAccount;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
-import org.jackhuang.hmcl.auth.microsoft.MicrosoftAccount;
-import org.jackhuang.hmcl.auth.offline.OfflineAccount;
-import org.jackhuang.hmcl.game.TexturesLoader;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.image.TexturesLoader;
+import org.jackhuang.hmcl.application.AccountApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
 import org.jackhuang.hmcl.ui.construct.SpinnerPane;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
@@ -61,10 +59,10 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
         Label subtitle = new Label();
         subtitle.getStyleClass().add("subtitle");
         subtitle.textProperty().bind(skinnable.subtitleProperty());
-        if (skinnable.getAccount() instanceof AuthlibInjectorAccount) {
+        AuthlibInjectorServer server = AccountApplication.getAuthlibInjectorServer(skinnable.getAccount());
+        if (server != null) {
             Tooltip tooltip = new Tooltip();
-            AuthlibInjectorServer server = ((AuthlibInjectorAccount) skinnable.getAccount()).getServer();
-            tooltip.textProperty().bind(BindingMapping.of(server, AuthlibInjectorServer::toString));
+            tooltip.textProperty().bind(new FXStateBinding<>(server.metadataState().map(ignored -> server.toString())));
             FXUtils.installSlowTooltip(subtitle, tooltip);
         }
         VBox item = new VBox(title, subtitle);
@@ -83,9 +81,9 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
         spinnerMove.getStyleClass().add("small-spinner-pane");
         btnMove.setOnAction(e -> {
             Account account = skinnable.getAccount();
-            if (!Accounts.canMoveAccount(account)) {
+            if (!AccountApplication.canMoveAccount(account)) {
                 Controllers.confirmBackupAndOverwrite(i18n("account.storage.read_only"), () -> {
-                    Accounts.forceOverwriteAccountFiles();
+                    AccountApplication.forceOverwriteAccountFiles();
                     moveAccount(skinnable);
                 });
                 return;
@@ -108,18 +106,18 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
         SpinnerPane spinnerRefresh = new SpinnerPane();
         spinnerRefresh.getStyleClass().setAll("small-spinner-pane");
         spinnerRefresh.setPrefSize(30.0, 30.0);
-        if (skinnable.getAccount() instanceof MicrosoftAccount && Accounts.OAUTH_CALLBACK.getClientId().isEmpty()) {
+        if (AccountApplication.isMicrosoftAccount(skinnable.getAccount()) && !AccountApplication.isMicrosoftLoginConfigured()) {
             btnRefresh.setDisable(true);
             FXUtils.installFastTooltip(spinnerRefresh, i18n("account.methods.microsoft.snapshot.tooltip"));
         }
         btnRefresh.setOnAction(e -> {
             spinnerRefresh.showSpinner();
             skinnable.refreshAsync()
-                    .whenCompleteAsync(Schedulers.javafx(), (ignored, ex) -> {
+                    .whenCompleteAsync(FXExecutors.executor(), (ignored, ex) -> {
                         spinnerRefresh.hideSpinner();
 
                         if (ex != null) {
-                            Controllers.showToast(Accounts.localizeErrorMessage(ex));
+                            Controllers.showToast(AccountApplication.localizeErrorMessage(ex));
                         }
                     })
                     .start();
@@ -135,11 +133,11 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
             if (uploadTask != null) {
                 spinnerUpload.showSpinner();
                 uploadTask
-                        .whenCompleteAsync(Schedulers.javafx(), (ignored, ex) -> spinnerUpload.hideSpinner())
+                        .whenCompleteAsync(FXExecutors.executor(), (ignored, ex) -> spinnerUpload.hideSpinner())
                         .start();
             }
         });
-        FXUtils.installFastTooltip(btnUpload, i18n("account.skin." + (skinnable.getAccount() instanceof OfflineAccount ? "edit" : "upload")));
+        FXUtils.installFastTooltip(btnUpload, i18n("account.skin." + (AccountApplication.isOfflineAccount(skinnable.getAccount()) ? "edit" : "upload")));
         btnUpload.disableProperty().bind(Bindings.not(skinnable.canUploadSkin()));
         spinnerUpload.setContent(btnUpload);
         spinnerUpload.getStyleClass().add("small-spinner-pane");
@@ -166,24 +164,6 @@ public final class AccountListItemSkin extends SkinBase<AccountListItem> {
 
     /// Moves the account between local and user account files.
     private static void moveAccount(AccountListItem skinnable) {
-        Account account = skinnable.getAccount();
-        Accounts.getAccounts().remove(account);
-        if (account.isPortable()) {
-            account.setPortable(false);
-            if (!Accounts.getAccounts().contains(account))
-                Accounts.getAccounts().add(account);
-        } else {
-            account.setPortable(true);
-            if (!Accounts.getAccounts().contains(account)) {
-                int idx = 0;
-                for (int i = Accounts.getAccounts().size() - 1; i >= 0; i--) {
-                    if (Accounts.getAccounts().get(i).isPortable()) {
-                        idx = i + 1;
-                        break;
-                    }
-                }
-                Accounts.getAccounts().add(idx, account);
-            }
-        }
+        AccountApplication.moveAccount(skinnable.getAccount());
     }
 }

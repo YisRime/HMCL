@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.account;
 
+import org.jackhuang.hmcl.application.UpdateApplication;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXDialogLayout;
 import com.jfoenix.controls.JFXSpinner;
@@ -19,19 +21,15 @@ import javafx.scene.shape.SVGPath;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.AuthInfo;
 import org.jackhuang.hmcl.auth.AuthenticationException;
-import org.jackhuang.hmcl.auth.OAuth;
-import org.jackhuang.hmcl.auth.microsoft.MicrosoftAccount;
-import org.jackhuang.hmcl.auth.yggdrasil.YggdrasilService;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.task.Task;
+import org.jackhuang.hmcl.application.AccountApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.TaskExecutor;
-import org.jackhuang.hmcl.theme.Themes;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.WeakListenerHolder;
 import org.jackhuang.hmcl.ui.construct.*;
-import org.jackhuang.hmcl.upgrade.IntegrityChecker;
 import org.jackhuang.hmcl.util.QrCodeUtils;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jetbrains.annotations.Nullable;
@@ -40,7 +38,7 @@ import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
 import static org.jackhuang.hmcl.ui.FXUtils.onEscPressed;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
@@ -99,22 +97,33 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
 
         setActions(loginButtonSpinner, btnCancel);
 
-        holder.registerWeak(Accounts.OAUTH_CALLBACK.onOpenBrowserAuthorizationCode, event -> Platform.runLater(() -> {
-            if (step.get() instanceof Step.StartAuthorizationCodeLogin)
-                step.set(new Step.WaitForOpenBrowser(event.getUrl()));
+        holder.add(AccountApplication.subscribeMicrosoftLoginEvents(new AccountApplication.MicrosoftLoginEventListener() {
+            @Override
+            public void onBrowserAuthorization(String url) {
+                Platform.runLater(() -> {
+                    if (step.get() instanceof Step.StartAuthorizationCodeLogin)
+                        step.set(new Step.WaitForOpenBrowser(url));
+                });
+            }
+
+            @Override
+            public void onDeviceCode(String userCode, String verificationUri) {
+                Platform.runLater(() -> {
+                    if (step.get() instanceof Step.StartDeviceCodeLogin)
+                        step.set(new Step.WaitForScanQrCode(userCode, verificationUri));
+                });
+            }
+
+            @Override
+            public void onDeviceCodeCompleted() {
+                Platform.runLater(() -> {
+                    if (step.get() instanceof Step.WaitForScanQrCode)
+                        step.set(new Step.DeviceLoginCompleted());
+                });
+            }
         }));
 
-        holder.registerWeak(Accounts.OAUTH_CALLBACK.onGrantDeviceCode, event -> Platform.runLater(() -> {
-            if (step.get() instanceof Step.StartDeviceCodeLogin)
-                step.set(new Step.WaitForScanQrCode(event.getUserCode(), event.getVerificationUri()));
-        }));
-
-        holder.registerWeak(Accounts.OAUTH_CALLBACK.onLoginCompletedDeviceCode, event -> Platform.runLater(() -> {
-            if (step.get() instanceof Step.WaitForScanQrCode)
-                step.set(new Step.DeviceLoginCompleted());
-        }));
-
-        this.step.set(Accounts.OAUTH_CALLBACK.getClientId().isEmpty()
+        this.step.set(!AccountApplication.isMicrosoftLoginConfigured()
                 ? new Step.Init()
                 : new Step.StartAuthorizationCodeLogin());
         FXUtils.onChangeAndOperate(step, this::onStep);
@@ -128,13 +137,13 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
         StackPane warningPane = new StackPane();
         rootContainer.getChildren().add(warningPane);
 
-        if (!IntegrityChecker.isOfficial()) {
+        if (!UpdateApplication.isOfficial()) {
             var unofficialHintPane = new HintPane(MessageDialogPane.MessageType.WARNING);
             unofficialHintPane.setSegment(i18n("unofficial.hint"));
             warningPane.getChildren().setAll(unofficialHintPane);
         }
 
-        if (Accounts.OAUTH_CALLBACK.getClientId().isEmpty()) {
+        if (!AccountApplication.isMicrosoftLoginConfigured()) {
             HintPane snapshotHint = new HintPane(MessageDialogPane.MessageType.ERROR);
             snapshotHint.setSegment(i18n("account.methods.microsoft.snapshot"));
             warningPane.getChildren().setAll(snapshotHint);
@@ -153,8 +162,8 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
 
             rootContainer.getChildren().add(new JFXSpinner());
 
-            browserTaskExecutor = Task.supplyAsync(() -> Accounts.FACTORY_MICROSOFT.create(null, null, null, null, OAuth.GrantFlow.AUTHORIZATION_CODE))
-                    .whenCompleteAsync(Schedulers.javafx(), this::onLoginCompleted)
+            browserTaskExecutor = AccountApplication.loginMicrosoftWithBrowser()
+                    .whenCompleteAsync(FXExecutors.executor(), this::onLoginCompleted)
                     .executor(true);
         } else if (currentStep instanceof Step.StartDeviceCodeLogin) {
             loginButtonSpinner.setLoading(true);
@@ -162,8 +171,8 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
 
             rootContainer.getChildren().add(new JFXSpinner());
 
-            deviceTaskExecutor = Task.supplyAsync(() -> Accounts.FACTORY_MICROSOFT.create(null, null, null, null, OAuth.GrantFlow.DEVICE))
-                    .whenCompleteAsync(Schedulers.javafx(), this::onLoginCompleted)
+            deviceTaskExecutor = AccountApplication.loginMicrosoftWithDeviceCode()
+                    .whenCompleteAsync(FXExecutors.executor(), this::onLoginCompleted)
                     .executor(true);
         } else if (currentStep instanceof Step.WaitForOpenBrowser wait) {
             btnLogin.setOnAction(e -> {
@@ -252,7 +261,7 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
             JFXHyperlink useQrCode = new JFXHyperlink(i18n("account.methods.microsoft.methods.device"));
             useQrCode.setOnAction(e -> this.step.set(new Step.StartDeviceCodeLogin()));
 
-            if (Accounts.OAUTH_CALLBACK.getClientId().isEmpty()) useQrCode.setDisable(true);
+            if (!AccountApplication.isMicrosoftLoginConfigured()) useQrCode.setDisable(true);
 
             linkBox.getChildren().add(useQrCode);
         } else if (currentStep instanceof Step.StartDeviceCodeLogin || currentStep instanceof Step.WaitForScanQrCode) {
@@ -264,7 +273,7 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
         JFXHyperlink profileLink = new JFXHyperlink(i18n("account.methods.microsoft.profile"));
         profileLink.setExternalLink("https://account.live.com/editprof.aspx");
         JFXHyperlink purchaseLink = new JFXHyperlink(i18n("account.methods.microsoft.purchase"));
-        purchaseLink.setExternalLink(YggdrasilService.PURCHASE_URL);
+        purchaseLink.setExternalLink(AccountApplication.PURCHASE_URL);
 
         linkBox.getChildren().addAll(profileLink, purchaseLink);
         rootContainer.getChildren().add(linkBox);
@@ -284,15 +293,15 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
     }
 
     /// Completes a successful login or reports a non-cancellation failure.
-    private void onLoginCompleted(@Nullable MicrosoftAccount account, @Nullable Throwable exception) {
+    private void onLoginCompleted(@Nullable Account account, @Nullable Throwable exception) {
         if (exception == null) {
             Objects.requireNonNull(account);
             boolean storageReadOnly = accountToRelogin != null
-                    ? Accounts.isAccountFilesReadOnly(accountToRelogin)
-                    : Accounts.isAccountFilesReadOnly(account);
+                    ? AccountApplication.isAccountFilesReadOnly(accountToRelogin)
+                    : AccountApplication.isAccountFilesReadOnly(account);
             if (storageReadOnly) {
                 Controllers.confirmBackupAndOverwrite(i18n("account.storage.read_only"), () -> {
-                    Accounts.forceOverwriteAccountFiles(accountToRelogin != null ? accountToRelogin : account);
+                    AccountApplication.forceOverwriteAccountFiles(accountToRelogin != null ? accountToRelogin : account);
                     completeLogin(account);
                 });
                 return;
@@ -300,34 +309,19 @@ public class MicrosoftAccountLoginPane extends JFXDialogLayout implements Dialog
 
             completeLogin(account);
         } else if (!(exception instanceof CancellationException)) {
-            this.step.set(new Step.LoginFailed(Accounts.localizeErrorMessage(exception)));
+            this.step.set(new Step.LoginFailed(AccountApplication.localizeErrorMessage(exception)));
         }
     }
 
     /// Adds the logged-in account, selects it, and completes the login callback.
-    private void completeLogin(MicrosoftAccount account) {
-        int reloginIndex = accountToRelogin != null ? Accounts.getAccounts().indexOf(accountToRelogin) : -1;
-        if (reloginIndex != -1) Accounts.getAccounts().remove(reloginIndex);
-
-        int oldIndex = Accounts.getAccounts().indexOf(account);
-        if (oldIndex == -1) {
-            if (reloginIndex != -1) {
-                Accounts.getAccounts().add(reloginIndex, account);
-            } else {
-                Accounts.getAccounts().add(account);
-            }
-        } else {
-            Accounts.getAccounts().remove(oldIndex);
-            Accounts.getAccounts().add(oldIndex, account);
-        }
-
-        Accounts.setSelectedAccount(account);
+    private void completeLogin(Account account) {
+        AccountApplication.completeLogin(account, accountToRelogin);
 
         if (loginCallback != null) {
             try {
-                loginCallback.accept(account.logIn());
+                loginCallback.accept(AccountApplication.logIn(account));
             } catch (AuthenticationException e) {
-                this.step.set(new Step.LoginFailed(Accounts.localizeErrorMessage(e)));
+                this.step.set(new Step.LoginFailed(AccountApplication.localizeErrorMessage(e)));
                 return;
             }
         }

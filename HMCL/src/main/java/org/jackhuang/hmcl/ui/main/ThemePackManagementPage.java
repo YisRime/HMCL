@@ -2,6 +2,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.main;
 
+import org.jackhuang.hmcl.application.ThemeApplication;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXDialogLayout;
 import com.jfoenix.controls.JFXTextField;
@@ -26,8 +27,9 @@ import javafx.scene.control.ListView;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.image.ImageLoaders;
+import org.jackhuang.hmcl.ui.image.ImageLoaders;
 import org.jackhuang.hmcl.theme.*;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
@@ -35,7 +37,7 @@ import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
@@ -52,7 +54,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /// Shows installed theme packs and common theme-pack actions.
 @NotNullByDefault
-public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager.InstalledThemePack> implements DecoratorPage {
+public final class ThemePackManagementPage extends ListPaneBase<InstalledThemePack> implements DecoratorPage {
     /// Toolbar container used to switch between normal and search actions.
     private final TransitionPane toolbarPane = new TransitionPane();
     /// Toolbar shown during normal browsing.
@@ -74,11 +76,11 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     private final ObjectProperty<State> state = new SimpleObjectProperty<>(State.fromTitle(i18n("theme_pack.manage")));
 
     /// Source list containing all installed theme packs.
-    private final ObservableList<ThemePackManager.InstalledThemePack> sourceList =
+    private final ObservableList<InstalledThemePack> sourceList =
             FXCollections.observableArrayList();
 
     /// Filtered list shown by the current search query.
-    private final FilteredList<ThemePackManager.InstalledThemePack> filteredList = new FilteredList<>(sourceList);
+    private final FilteredList<InstalledThemePack> filteredList = new FilteredList<>(sourceList);
 
     /// Page-scoped icon image cache cleared when installed theme packs are reloaded.
     private final IconCache iconCache = new IconCache();
@@ -106,7 +108,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     @Override
-    protected ItemCell<ThemePackManager.InstalledThemePack> createItemCell(ListView<ThemePackManager.InstalledThemePack> listView) {
+    protected ItemCell<InstalledThemePack> createItemCell(ListView<InstalledThemePack> listView) {
         return new ThemePackCell(listView, this);
     }
 
@@ -120,7 +122,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     private void refreshThemePacks() {
         iconCache.clear();
         try {
-            List<ThemePackManager.InstalledThemePack> themePacks = ThemePackManager.listInstalled();
+            List<InstalledThemePack> themePacks = ThemeApplication.listInstalled();
             sourceList.setAll(themePacks);
             setFailedReason(themePacks.isEmpty() ? i18n("theme_pack.empty") : null);
         } catch (IOException | RuntimeException e) {
@@ -131,7 +133,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Creates a predicate used by the theme-pack search field.
-    private Predicate<ThemePackManager.InstalledThemePack> createPredicate(String searchText) {
+    private Predicate<InstalledThemePack> createPredicate(String searchText) {
         if (StringUtils.isBlank(searchText)) {
             return themePack -> true;
         }
@@ -166,9 +168,9 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     private void importThemePackImpl(Path file) {
-        ThemePackManager.InstalledThemePack themePack;
+        InstalledThemePack themePack;
         try {
-            themePack = ThemePackManager.install(file);
+            themePack = ThemeApplication.install(file);
             refreshThemePacks();
         } catch (IOException | RuntimeException e) {
             String title = i18n("theme_pack.import.failed");
@@ -184,7 +186,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Shows the installed package file in the platform file manager.
-    private static void revealThemePack(ThemePackManager.InstalledThemePack themePack) {
+    private static void revealThemePack(InstalledThemePack themePack) {
         if (themePack.builtin()) {
             return;
         }
@@ -195,7 +197,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Asks for confirmation and deletes an installed theme pack.
-    private void deleteThemePack(ThemePackManager.InstalledThemePack themePack) {
+    private void deleteThemePack(InstalledThemePack themePack) {
         if (themePack.builtin()) {
             return;
         }
@@ -208,9 +210,9 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Deletes an installed theme pack after confirmation.
-    private void deleteThemePackConfirmed(ThemePackManager.InstalledThemePack themePack) {
+    private void deleteThemePackConfirmed(InstalledThemePack themePack) {
         try {
-            ThemePackManager.uninstall(themePack);
+            ThemeApplication.uninstall(themePack);
             refreshThemePacks();
             onThemePacksChanged.run();
             Controllers.showToast(i18n("theme_pack.delete.success", themePack.manifest().displayName()));
@@ -223,7 +225,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Handles a theme-pack row click.
-    private void selectThemePack(ThemePackManager.InstalledThemePack themePack) {
+    private void selectThemePack(InstalledThemePack themePack) {
         ThemePackManifest manifest = themePack.manifest();
         if (manifest.themes().size() == 1 && manifest.themes().get(0).id() == null) {
             confirmApplyTheme(themePack, manifest.themes().get(0));
@@ -233,7 +235,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Asks for confirmation before applying one theme.
-    private void confirmApplyTheme(ThemePackManager.InstalledThemePack themePack, Theme theme) {
+    private void confirmApplyTheme(InstalledThemePack themePack, Theme theme) {
         Controllers.confirm(
                 i18n("theme_pack.apply.confirm", getThemeTitle(themePack.manifest(), theme)),
                 i18n("theme_pack.apply"),
@@ -243,7 +245,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     }
 
     /// Applies one theme after confirmation.
-    private void applyTheme(ThemePackManager.InstalledThemePack themePack, Theme theme) {
+    private void applyTheme(InstalledThemePack themePack, Theme theme) {
         try {
             if (Themes.shouldWaitForThemeBackground()) {
                 Controllers.taskDialog(
@@ -251,7 +253,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
                         i18n("launcher.background.loading"),
                         TaskCancellationAction.NO_CANCEL);
             } else {
-                ThemePackManager.apply(themePack, theme);
+                ThemeApplication.apply(themePack, theme);
             }
             onThemePacksChanged.run();
         } catch (IOException | RuntimeException e) {
@@ -292,7 +294,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
     /// Creates an icon node for a theme-pack asset path.
     private Node createIconNode(
-            ThemePackManager.InstalledThemePack themePack,
+            InstalledThemePack themePack,
             @Nullable String icon,
             SVG fallback) {
         ImageContainer imageContainer = new ImageContainer(ICON_SIZE);
@@ -315,7 +317,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     private void updateIcon(
             ImageContainer imageContainer,
             SVGContainer fallbackIcon,
-            ThemePackManager.InstalledThemePack themePack,
+            InstalledThemePack themePack,
             @Nullable String icon) {
         @Nullable Image image = getIconImage(themePack, icon);
         imageContainer.setImage(image);
@@ -324,7 +326,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
     /// Returns the icon image for a fixed-size icon container.
     private @Nullable Image getIconImage(
-            ThemePackManager.InstalledThemePack themePack,
+            InstalledThemePack themePack,
             @Nullable String icon) {
         @Nullable Image image = null;
         if (!StringUtils.isBlank(icon)) {
@@ -339,7 +341,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
     /// @param icon     the theme-pack asset path
     @NotNullByDefault
     private record IconCacheKey(
-            ThemePackManager.ThemePackLocation location,
+            ThemePackLocation location,
             String icon) {
         /// Creates an icon cache key.
         ///
@@ -368,7 +370,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
         /// Returns a theme-pack icon image, or `null` when it cannot be loaded.
         private @Nullable Image getThemePackIcon(
-                ThemePackManager.ThemePackLocation location,
+                ThemePackLocation location,
                 String icon) {
             IconCacheKey key = new IconCacheKey(location, icon);
             return icons.computeIfAbsent(key, this::loadThemePackIcon).orElse(null);
@@ -390,7 +392,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
         /// Loads and decodes one theme-pack icon image.
         private Optional<Image> loadThemePackIcon(IconCacheKey key) {
             try {
-                ThemePackResource resource = ThemePackManager.resolveInstalledAsset(key.location(), key.icon());
+                ThemePackResource resource = ThemeApplication.resolveInstalledAsset(key.location(), key.icon());
                 return Optional.of(ImageLoaders.DEFAULT.load(
                         resource.openStream(),
                         resource.name(),
@@ -411,7 +413,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
         /// Creates the theme-pack information dialog.
         ///
         /// @param themePack the installed theme pack to display
-        private ThemePackInfoDialog(ThemePackManagementPage page, ThemePackManager.InstalledThemePack themePack) {
+        private ThemePackInfoDialog(ThemePackManagementPage page, InstalledThemePack themePack) {
             ThemePackManifest manifest = themePack.manifest();
 
             Node icon = page.createIconNode(themePack, manifest.icon(), SVG.PACKAGE2);
@@ -525,7 +527,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
                 createToolbarButton(i18n("button.refresh"), SVG.REFRESH, this::refreshThemePacks),
                 createToolbarButton(i18n("theme_pack.import"), SVG.FILE_OPEN, this::importThemePack),
                 createToolbarButton(i18n("theme_pack.directory"), SVG.FOLDER_OPEN,
-                        () -> FXUtils.openFolder(ThemePackManager.THEME_PACKS_DIRECTORY)),
+                        () -> FXUtils.openFolder(ThemeApplication.THEME_PACKS_DIRECTORY)),
                 createToolbarButton(i18n("search"), SVG.SEARCH, () -> changeToolbar(searchBar)));
 
         toolbarPane.setContent(toolbarNormal, ContainerAnimations.FADE);
@@ -564,7 +566,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
     /// List cell that renders one installed theme pack.
     @NotNullByDefault
-    private static final class ThemePackCell extends ItemCell<ThemePackManager.InstalledThemePack> {
+    private static final class ThemePackCell extends ItemCell<InstalledThemePack> {
         /// The owning management page.
         private final ThemePackManagementPage page;
 
@@ -592,7 +594,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
         /// Creates reusable theme-pack controls for the supplied list.
         ///
         /// @param page the owning management page
-        private ThemePackCell(ListView<ThemePackManager.InstalledThemePack> listView, ThemePackManagementPage page) {
+        private ThemePackCell(ListView<InstalledThemePack> listView, ThemePackManagementPage page) {
             super(listView);
             this.page = page;
 
@@ -608,7 +610,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
             TwoLineListItem.setMargin(icon, new Insets(0, 8, 0, 0));
             content.setLeading(icon);
             getFeedbackContainer().setOnAction(event -> {
-                ThemePackManager.@Nullable InstalledThemePack themePack = getItem();
+                @Nullable InstalledThemePack themePack = getItem();
                 if (themePack != null) {
                     page.selectThemePack(themePack);
                 }
@@ -620,7 +622,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
             revealButton = FXUtils.newToggleButton4(SVG.FOLDER_OPEN);
             revealButton.setOnAction(event -> {
-                ThemePackManager.@Nullable InstalledThemePack themePack = getItem();
+                @Nullable InstalledThemePack themePack = getItem();
                 if (themePack != null) {
                     revealThemePack(themePack);
                 }
@@ -629,7 +631,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
             deleteButton = FXUtils.newToggleButton4(SVG.DELETE);
             deleteButton.setOnAction(event -> {
-                ThemePackManager.@Nullable InstalledThemePack themePack = getItem();
+                @Nullable InstalledThemePack themePack = getItem();
                 if (themePack != null) {
                     page.deleteThemePack(themePack);
                 }
@@ -639,7 +641,7 @@ public final class ThemePackManagementPage extends ListPaneBase<ThemePackManager
 
         /// Updates this cell for one installed theme pack.
         @Override
-        protected void updateListItem(ThemePackManager.@Nullable InstalledThemePack themePack) {
+        protected void updateListItem(@Nullable InstalledThemePack themePack) {
             iconImage.setImage(null);
             iconFallback.setVisible(false);
 

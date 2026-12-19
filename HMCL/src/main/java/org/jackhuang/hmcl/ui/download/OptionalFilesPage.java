@@ -25,6 +25,7 @@ import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.addon.RemoteAddon;
 import org.jackhuang.hmcl.modpack.ModpackFile;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -267,7 +268,7 @@ public class OptionalFilesPage extends SpinnerPane implements WizardPage {
             }, Schedulers.io()).thenAcceptAsync((image) -> {
                 imageView.setImage(image);
                 spinnerPane.setLoading(false);
-            }, Schedulers.javafx());
+            }, FXExecutors.executor());
             container.getChildren().add(spinnerPane);
 
             TwoLineListItem title = new TwoLineListItem();

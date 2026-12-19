@@ -12,13 +12,11 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
 import javafx.scene.shape.SVGPath;
 import javafx.stage.FileChooser;
-import org.glavo.url.WebURL;
 import org.jackhuang.hmcl.game.GameInstanceID;
+import org.jackhuang.hmcl.application.DownloadApplication;
 import org.jackhuang.hmcl.application.ModpackApplication;
-import org.jackhuang.hmcl.modpack.server.ServerModpackManifest;
-import org.jackhuang.hmcl.task.FileDownloadTask;
-import org.jackhuang.hmcl.task.GetTask;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -27,10 +25,8 @@ import org.jackhuang.hmcl.ui.construct.URLValidator;
 import org.jackhuang.hmcl.ui.wizard.WizardController;
 import org.jackhuang.hmcl.ui.wizard.WizardPage;
 import org.jackhuang.hmcl.util.SettingsMap;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
-import org.jackhuang.hmcl.util.gson.JsonUtils;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 
-import java.nio.file.Files;
 import java.nio.file.Path;
 
 import static org.jackhuang.hmcl.ui.download.LocalModpackPage.MODPACK_FILE;
@@ -111,8 +107,7 @@ public final class ModpackSelectionPage extends VBox implements WizardPage {
             try {
                 if (url.endsWith("server-manifest.json")) {
                     // if urlString ends with .json, we assume that the url is server-manifest.json
-                    Controllers.taskDialog(new GetTask(WebURL.parse(url)).whenCompleteAsync(Schedulers.javafx(), (result, e) -> {
-                        ServerModpackManifest manifest = JsonUtils.fromMaybeMalformedJson(result, ServerModpackManifest.class);
+                    Controllers.taskDialog(ModpackApplication.fetchServerModpackManifest(url).whenCompleteAsync(FXExecutors.executor(), (manifest, e) -> {
                         if (manifest == null) {
                             handler.reject(i18n("modpack.type.server.malformed"));
                         } else if (e == null) {
@@ -126,10 +121,10 @@ public final class ModpackSelectionPage extends VBox implements WizardPage {
                 } else {
                     // otherwise we still consider the file as modpack zip file
                     // since casually the url may not ends with ".zip"
-                    Path modpack = Files.createTempFile("modpack", ".zip");
+                    Path modpack = ModpackApplication.createTempModpackFile();
                     Controllers.taskDialog(
-                            new FileDownloadTask(url, modpack)
-                                    .whenCompleteAsync(Schedulers.javafx(), (ignored, e) -> {
+                            DownloadApplication.downloadUrlFile(url, modpack)
+                                    .whenCompleteAsync(FXExecutors.executor(), (ignored, e) -> {
                                         if (e == null) {
                                             handler.resolve();
                                             controller.getSettings().put(MODPACK_FILE, modpack);

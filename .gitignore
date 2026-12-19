@@ -76,6 +76,7 @@ language-subtag-registry
 /.gemini/
 !/.gemini/config.yaml
 .codex
+/.pi/
 /.gradle-*/
 
 # Kotlin

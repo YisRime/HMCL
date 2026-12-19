@@ -5,7 +5,7 @@ package org.jackhuang.hmcl.ui.construct;
 import javafx.geometry.Insets;
 import javafx.scene.layout.StackPane;
 import javafx.scene.shape.Rectangle;
-import org.jackhuang.hmcl.theme.Themes;
+import org.jackhuang.hmcl.ui.theme.Themes;
 
 public class MenuSeparator extends StackPane {
 

@@ -1,38 +1,46 @@
-// SPDX-FileCopyrightText: Copyright (C) 2025 The HMCL Authors
+// SPDX-FileCopyrightText: Copyright (C) 2026 The HMCL Authors
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.theme;
 
-import org.glavo.monetfx.*;
+import org.glavo.monetfx.Brightness;
+import org.glavo.monetfx.ColorStyle;
+import org.glavo.monetfx.Contrast;
 import org.jetbrains.annotations.NotNullByDefault;
 
-import java.util.*;
+import java.util.Objects;
 
-/// Concrete launcher theme values resolved for MonetFX.
+/// Concrete theme settings resolved for one launcher environment.
 ///
-/// @param primaryColorSeed Color seed used to generate the MonetFX color scheme.
-/// @param brightness       Brightness used by the generated color scheme.
-/// @param colorStyle       MonetFX color style used by the generated color scheme.
-/// @param contrast         MonetFX contrast level used by the generated color scheme.
+/// This value contains theme data only. UI code turns it into a MonetFX color scheme.
+///
+/// @param primaryColorSeed the seed used to generate the color scheme
+/// @param brightness the light or dark brightness
+/// @param colorStyle the color style used to generate the scheme
+/// @param contrast the contrast level used to generate the scheme
 @NotNullByDefault
-public record ResolvedTheme(ThemeColor primaryColorSeed,
-                            Brightness brightness,
-                            ColorStyle colorStyle,
-                            Contrast contrast) {
+public record ResolvedTheme(
+        ThemeColor primaryColorSeed,
+        Brightness brightness,
+        ColorStyle colorStyle,
+        Contrast contrast) {
 
-    /// Default launcher theme used when no custom theme values are configured.
-    public static final ResolvedTheme DEFAULT = new ResolvedTheme(ThemeColor.DEFAULT, Brightness.DEFAULT, ColorStyle.FIDELITY, Contrast.DEFAULT);
+    /// Default launcher theme used when no custom values are configured.
+    public static final ResolvedTheme DEFAULT = new ResolvedTheme(
+            ThemeColor.DEFAULT,
+            Brightness.DEFAULT,
+            ColorStyle.FIDELITY,
+            Contrast.DEFAULT);
 
-    /// Converts these resolved values to a MonetFX color scheme.
+    /// Creates resolved theme values.
     ///
-    /// @return the generated color scheme
-    public ColorScheme toColorScheme() {
-        return ColorScheme.newBuilder()
-                .setPrimaryColorSeed(primaryColorSeed.color())
-                .setColorStyle(colorStyle)
-                .setBrightness(brightness)
-                .setSpecVersion(ColorSpecVersion.SPEC_2025)
-                .setContrast(contrast)
-                .build();
+    /// @param primaryColorSeed the seed used to generate the color scheme
+    /// @param brightness the light or dark brightness
+    /// @param colorStyle the color style used to generate the scheme
+    /// @param contrast the contrast level used to generate the scheme
+    public ResolvedTheme {
+        Objects.requireNonNull(primaryColorSeed);
+        Objects.requireNonNull(brightness);
+        Objects.requireNonNull(colorStyle);
+        Objects.requireNonNull(contrast);
     }
-
 }

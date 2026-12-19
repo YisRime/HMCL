@@ -5,6 +5,7 @@ package org.jackhuang.hmcl.ui.instances;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.scene.control.Skin;
+import org.jackhuang.hmcl.application.WorldApplication;
 import org.jackhuang.hmcl.game.World;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.wizard.WizardSinglePage;
@@ -61,7 +62,7 @@ public class WorldExportPage extends WizardSinglePage {
     /// Creates the export task for the selected destination and world name.
     @Override
     protected Object finish() {
-        return Task.runAsync(() -> world.export(Paths.get(path.get()), worldName.get()))
+        return WorldApplication.createExportTask(world, Paths.get(path.get()), worldName.get())
                 .setName(i18n("world.export.wizard", worldName.get()))
                 .setSignificance(Task.Significance.MAJOR);
     }

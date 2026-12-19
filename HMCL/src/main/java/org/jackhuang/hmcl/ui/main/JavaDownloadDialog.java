@@ -17,18 +17,13 @@ import javafx.scene.layout.ColumnConstraints;
 import javafx.scene.layout.GridPane;
 import javafx.scene.layout.StackPane;
 import javafx.scene.layout.VBox;
-import org.jackhuang.hmcl.download.DownloadProvider;
-import org.jackhuang.hmcl.download.java.JavaDistribution;
 import org.jackhuang.hmcl.download.java.JavaPackageType;
-import org.jackhuang.hmcl.download.java.JavaRemoteVersion;
-import org.jackhuang.hmcl.download.java.disco.*;
 import org.jackhuang.hmcl.game.GameJavaVersion;
-import org.jackhuang.hmcl.java.JavaInfo;
-import org.jackhuang.hmcl.java.JavaManager;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.task.FileDownloadTask;
-import org.jackhuang.hmcl.task.GetTask;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.JavaApplication;
+import org.jackhuang.hmcl.application.JavaApplication.DistributionOption;
+import org.jackhuang.hmcl.application.JavaApplication.JavaDownloadVersion;
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -39,9 +34,7 @@ import org.jackhuang.hmcl.ui.construct.SpinnerPane;
 import org.jackhuang.hmcl.ui.wizard.SinglePageWizardProvider;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.Result;
-import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
-import org.jackhuang.hmcl.util.gson.JsonUtils;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.platform.Architecture;
 import org.jackhuang.hmcl.util.platform.NativePlatform;
@@ -50,8 +43,6 @@ import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
-import java.nio.file.Files;
-import java.nio.file.Path;
 import java.util.*;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
@@ -66,30 +57,22 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
  */
 public final class JavaDownloadDialog extends StackPane {
 
-    public static Runnable showDialogAction(DownloadProvider downloadProvider) {
+    public static Runnable showDialogAction() {
         NativePlatform platform = SystemInfo.SYSTEM_PLATFORM;
 
-        List<GameJavaVersion> supportedVersions = GameJavaVersion.getSupportedVersions(platform);
-
-        EnumSet<DiscoJavaDistribution> distributions = EnumSet.noneOf(DiscoJavaDistribution.class);
-        for (DiscoJavaDistribution distribution : DiscoJavaDistribution.values()) {
-            if (distribution.isSupport(platform)) {
-                distributions.add(distribution);
-            }
-        }
+        List<GameJavaVersion> supportedVersions = JavaApplication.getSupportedJavaVersions(platform);
+        List<DistributionOption> distributions = JavaApplication.getSupportedDistributions(platform);
 
         return supportedVersions.isEmpty() && distributions.isEmpty()
                 ? null
-                : () -> Controllers.dialog(new JavaDownloadDialog(downloadProvider, platform, supportedVersions, distributions));
+                : () -> Controllers.dialog(new JavaDownloadDialog(platform, supportedVersions, distributions));
     }
 
-    private final DownloadProvider downloadProvider;
     private final NativePlatform platform;
     private final List<GameJavaVersion> supportedGameJavaVersions;
-    private final EnumSet<DiscoJavaDistribution> distributions;
+    private final List<DistributionOption> distributions;
 
-    private JavaDownloadDialog(DownloadProvider downloadProvider, NativePlatform platform, List<GameJavaVersion> supportedGameJavaVersions, EnumSet<DiscoJavaDistribution> distributions) {
-        this.downloadProvider = downloadProvider;
+    private JavaDownloadDialog(NativePlatform platform, List<GameJavaVersion> supportedGameJavaVersions, List<DistributionOption> distributions) {
         this.platform = platform;
         this.supportedGameJavaVersions = supportedGameJavaVersions;
         this.distributions = distributions;
@@ -126,7 +109,7 @@ public final class JavaDownloadDialog extends StackPane {
                 JFXCheckBox button = new JFXCheckBox("Java " + version.majorVersion());
                 button.setUserData(version);
 
-                if (JavaManager.REPOSITORY.isInstalled(platform, version)) {
+                if (JavaApplication.isInstalled(platform, version)) {
                     button.setDisable(true);
                     button.setSelected(true);
                 } else {
@@ -161,8 +144,8 @@ public final class JavaDownloadDialog extends StackPane {
             if (selectedVersions.isEmpty())
                 return;
 
-            Task<?> task = Task.allOf(selectedVersions.stream().map(javaVersion -> JavaManager.getDownloadJavaTask(downloadProvider, platform, javaVersion).wrapResult()).toList())
-                    .whenCompleteAsync(Schedulers.javafx(), (results, exception) -> {
+            Task<?> task = Task.allOf(selectedVersions.stream().map(javaVersion -> JavaApplication.getDownloadJavaTask(DownloadApplication.getDownloadSource(), platform, javaVersion).wrapResult()).toList())
+                    .whenCompleteAsync(FXExecutors.executor(), (results, exception) -> {
                         @Nullable Throwable exceptionToDisplay;
                         if (exception == null) {
                             List<Throwable> exceptions = results.stream()
@@ -197,27 +180,25 @@ public final class JavaDownloadDialog extends StackPane {
     }
 
     private final class DownloadDiscoJava extends JFXDialogLayout {
-        private final JFXComboBox<DiscoJavaDistribution> distributionBox;
-        private final JFXComboBox<DiscoJavaRemoteVersion> remoteVersionBox;
+        private final JFXComboBox<DistributionOption> distributionBox;
+        private final JFXComboBox<JavaDownloadVersion> remoteVersionBox;
         private final JFXComboBox<JavaPackageType> packageTypeBox;
         private final Label warningLabel = new Label();
 
         private final JFXButton downloadButton;
         private final StackPane downloadButtonPane = new StackPane();
 
-        private final DownloadProvider downloadProvider = DownloadProviders.getDownloadProvider();
-
-        private final Map<DiscoJavaDistribution, DiscoJavaVersionList> javaVersionLists = new HashMap<>();
+        private final Map<DistributionOption, DiscoJavaVersionList> javaVersionLists = new HashMap<>();
         private final ObjectProperty<DiscoJavaVersionList> currentJavaVersionList = new SimpleObjectProperty<>();
 
         DownloadDiscoJava() {
             assert !distributions.isEmpty();
 
             this.distributionBox = new JFXComboBox<>();
-            this.distributionBox.setConverter(FXUtils.stringConverter(JavaDistribution::getDisplayName));
+            this.distributionBox.setConverter(FXUtils.stringConverter(DistributionOption::displayName));
 
             this.remoteVersionBox = new JFXComboBox<>();
-            this.remoteVersionBox.setConverter(FXUtils.stringConverter(JavaRemoteVersion::getDistributionVersion));
+            this.remoteVersionBox.setConverter(FXUtils.stringConverter(JavaDownloadVersion::distributionVersion));
             this.remoteVersionBox.disableProperty().bind(Bindings.isNull(distributionBox.getSelectionModel().selectedItemProperty()));
 
             this.packageTypeBox = new JFXComboBox<>(FXCollections.observableArrayList());
@@ -247,7 +228,7 @@ public final class JavaDownloadDialog extends StackPane {
 
             FXUtils.onChange(packageTypeBox.getSelectionModel().selectedItemProperty(), packageType -> {
 
-                ObservableList<DiscoJavaRemoteVersion> versions;
+                ObservableList<JavaDownloadVersion> versions;
                 if (packageType == null
                         || currentJavaVersionList.get() == null
                         || (versions = currentJavaVersionList.get().versions.get(packageType)) == null) {
@@ -255,20 +236,20 @@ public final class JavaDownloadDialog extends StackPane {
                     return;
                 }
 
-                DiscoJavaRemoteVersion oldVersion = remoteVersionBox.getSelectionModel().getSelectedItem();
+                JavaDownloadVersion oldVersion = remoteVersionBox.getSelectionModel().getSelectedItem();
                 remoteVersionBox.setItems(versions);
 
                 if (oldVersion != null) {
                     for (int i = 0; i < versions.size(); i++) {
-                        DiscoJavaRemoteVersion version = versions.get(i);
-                        if (Objects.equals(version.getDistributionVersion(), oldVersion.getDistributionVersion())) {
+                        JavaDownloadVersion version = versions.get(i);
+                        if (Objects.equals(version.distributionVersion(), oldVersion.distributionVersion())) {
                             remoteVersionBox.getSelectionModel().select(i);
                             return;
                         }
                     }
                     for (int i = 0; i < versions.size(); i++) {
-                        DiscoJavaRemoteVersion version = versions.get(i);
-                        if (version.getJdkVersion() == oldVersion.getJdkVersion()) {
+                        JavaDownloadVersion version = versions.get(i);
+                        if (version.jdkVersion() == oldVersion.jdkVersion()) {
                             remoteVersionBox.getSelectionModel().select(i);
                             return;
                         }
@@ -276,15 +257,15 @@ public final class JavaDownloadDialog extends StackPane {
                 }
 
                 for (int i = 0; i < versions.size(); i++) {
-                    DiscoJavaRemoteVersion version = versions.get(i);
-                    if (version.getJdkVersion() == GameJavaVersion.LATEST.majorVersion()) {
+                    JavaDownloadVersion version = versions.get(i);
+                    if (version.jdkVersion() == GameJavaVersion.LATEST.majorVersion()) {
                         remoteVersionBox.getSelectionModel().select(i);
                         return;
                     }
                 }
 
                 for (int i = 0; i < versions.size(); i++) {
-                    DiscoJavaRemoteVersion version = versions.get(i);
+                    JavaDownloadVersion version = versions.get(i);
                     if (version.isLTS()) {
                         remoteVersionBox.getSelectionModel().select(i);
                         return;
@@ -350,72 +331,20 @@ public final class JavaDownloadDialog extends StackPane {
         private void onDownload() {
             fireEvent(new DialogCloseEvent());
 
-            DiscoJavaDistribution distribution = distributionBox.getSelectionModel().getSelectedItem();
-            DiscoJavaRemoteVersion version = remoteVersionBox.getSelectionModel().getSelectedItem();
+            DistributionOption distribution = distributionBox.getSelectionModel().getSelectedItem();
+            JavaDownloadVersion version = remoteVersionBox.getSelectionModel().getSelectedItem();
             JavaPackageType packageType = packageTypeBox.getSelectionModel().getSelectedItem();
 
             if (version == null)
                 return;
 
-            Controllers.taskDialog(new GetTask(downloadProvider.getDownloadCandidates(version.getLinks().pkgInfoUri()))
-                    .setExecutor(Schedulers.io())
-                    .thenComposeAsync(json -> {
-                        DiscoResult<DiscoRemoteFileInfo> result = JsonUtils.fromNonNullJson(json, DiscoResult.typeOf(DiscoRemoteFileInfo.class));
-                        if (result.getResult().size() != 1)
-                            throw new IOException("Illegal result: " + json);
-
-                        DiscoRemoteFileInfo fileInfo = result.getResult().get(0);
-                        if (StringUtils.isNotBlank(fileInfo.checksumType())
-                                && !fileInfo.checksumType().equals("sha1") && !fileInfo.checksumType().equals("sha256") && !fileInfo.checksumType().equals("md5"))
-                            throw new IOException("Unsupported checksum type: " + fileInfo.checksumType());
-                        if (StringUtils.isBlank(fileInfo.directDownloadUri()))
-                            throw new IOException("Missing download URI: " + json);
-
-                        Path targetFile = Files.createTempFile("hmcl-java-", "." + version.getArchiveType());
-                        targetFile.toFile().deleteOnExit();
-
-                        Task<FileDownloadTask.IntegrityCheck> getIntegrityCheck;
-                        if (StringUtils.isNotBlank(fileInfo.checksum()))
-                            getIntegrityCheck = Task.completed(new FileDownloadTask.IntegrityCheck(fileInfo.checksumType(), fileInfo.checksum()));
-                        else if (StringUtils.isNotBlank(fileInfo.checksumUri())) {
-                            getIntegrityCheck = new GetTask(downloadProvider.getDownloadCandidates(fileInfo.checksumUri()))
-                                    .thenApplyAsync(checksum -> {
-                                        checksum = checksum.trim();
-
-                                        int idx = checksum.indexOf(' ');
-                                        if (idx > 0)
-                                            checksum = checksum.substring(0, idx);
-
-                                        return new FileDownloadTask.IntegrityCheck(fileInfo.checksumType(), checksum);
-                                    });
-                        }
-                        else
-                            getIntegrityCheck = Task.completed(null);
-
-                        return getIntegrityCheck
-                                .thenComposeAsync(integrityCheck ->
-                                {
-                                    return new FileDownloadTask(downloadProvider.getDownloadCandidates(fileInfo.directDownloadUri()),
-                                            targetFile, integrityCheck).setName(fileInfo.fileName());
-                                })
-                                .thenSupplyAsync(() -> targetFile);
-                    })
-                    .whenCompleteAsync(Schedulers.javafx(), ((result, exception) -> {
+            Controllers.taskDialog(JavaApplication.downloadDiscoJava(
+                    DownloadApplication.getDownloadSource(), platform, distribution, version, packageType)
+                    .whenCompleteAsync(FXExecutors.executor(), ((result, exception) -> {
                         if (exception == null) {
-                            String javaVersion = version.getJavaVersion();
-                            JavaInfo info = new JavaInfo(platform, javaVersion, distribution.getVendor());
-
-                            Map<String, Object> updateInfo = new LinkedHashMap<>();
-                            updateInfo.put("type", "disco");
-                            updateInfo.put("info", version);
-
-                            int idx = javaVersion.indexOf('+');
-                            if (idx > 0) {
-                                javaVersion = javaVersion.substring(0, idx);
-                            }
-                            String defaultName = distribution.getApiParameter() + "-" + javaVersion + "-" + packageType.name().toLowerCase(Locale.ROOT);
                             Controllers.getDecorator().startWizard(new SinglePageWizardProvider(controller ->
-                                    new JavaInstallPage(controller::onFinish, info, version, updateInfo, defaultName, result)));
+                                    new JavaInstallPage(controller::onFinish, result.info(), result.version(),
+                                            result.updateInfo(), result.defaultName(), result.archiveFile())));
                         } else {
                             LOG.warning("Failed to download java", exception);
                             Throwable resolvedException = resolveException(exception);
@@ -427,31 +356,22 @@ public final class JavaDownloadDialog extends StackPane {
 
         }
 
-        private DiscoJavaVersionList getJavaVersionList(DiscoJavaDistribution distribution) {
+        private DiscoJavaVersionList getJavaVersionList(DistributionOption distribution) {
             if (distribution == null)
                 return null;
             return javaVersionLists.computeIfAbsent(distribution, it -> {
                 DiscoJavaVersionList versionList = new DiscoJavaVersionList(it);
-                new DiscoFetchJavaListTask(downloadProvider, it, platform).setExecutor(Schedulers.io()).thenApplyAsync(versions -> {
-                    EnumMap<JavaPackageType, ObservableList<DiscoJavaRemoteVersion>> result = new EnumMap<>(JavaPackageType.class);
-                    if (versions.isEmpty())
-                        return result;
-
-                    for (Map.Entry<JavaPackageType, TreeMap<Integer, DiscoJavaRemoteVersion>> entry : versions.entrySet())
-                        for (DiscoJavaRemoteVersion version : entry.getValue().values())
-                            if (version.isLTS()
-                                    || version.getJdkVersion() == entry.getValue().lastKey() // latest version
-                                    || version.getJdkVersion() == 16)
-                                result.computeIfAbsent(entry.getKey(), ignored -> FXCollections.observableArrayList())
-                                        .add(version);
-
-                    for (List<DiscoJavaRemoteVersion> l : result.values())
-                        Collections.reverse(l);
-                    return result;
-                }).whenCompleteAsync(Schedulers.javafx(), ((result, exception) -> {
+                JavaApplication.getDiscoJavaVersionsTask(DownloadApplication.getDownloadSource(), it, platform)
+                        .whenCompleteAsync(FXExecutors.executor(), ((result, exception) -> {
+                    if (exception == null) {
+                        EnumMap<JavaPackageType, ObservableList<JavaDownloadVersion>> observable = new EnumMap<>(JavaPackageType.class);
+                        for (Map.Entry<JavaPackageType, List<JavaDownloadVersion>> entry : result.entrySet()) {
+                            observable.put(entry.getKey(), FXCollections.observableArrayList(entry.getValue()));
+                        }
+                        versionList.versions = observable;
+                    }
                     if (exception == null) {
                         versionList.status = DiscoJavaVersionList.Status.SUCCESS;
-                        versionList.versions = result;
                     } else {
                         LOG.warning("Failed to load java list", exception);
                         versionList.status = DiscoJavaVersionList.Status.FAILED;
@@ -468,13 +388,13 @@ public final class JavaDownloadDialog extends StackPane {
             LOADING, SUCCESS, FAILED
         }
 
-        final DiscoJavaDistribution distribution;
+        final DistributionOption distribution;
 
         Status status = Status.LOADING;
-        EnumMap<JavaPackageType, ObservableList<DiscoJavaRemoteVersion>> versions;
+        EnumMap<JavaPackageType, ObservableList<JavaDownloadVersion>> versions;
         Consumer<DiscoJavaVersionList> listener;
 
-        DiscoJavaVersionList(DiscoJavaDistribution distribution) {
+        DiscoJavaVersionList(DistributionOption distribution) {
             this.distribution = distribution;
         }
 

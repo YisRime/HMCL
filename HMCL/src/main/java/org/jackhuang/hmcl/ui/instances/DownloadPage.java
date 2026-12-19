@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.DownloadApplication;
+import org.jackhuang.hmcl.application.InstanceReference;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXDialogLayout;
 import javafx.beans.binding.Bindings;
@@ -14,16 +19,14 @@ import javafx.geometry.Pos;
 import javafx.scene.control.*;
 import javafx.scene.layout.*;
 import javafx.stage.FileChooser;
-import org.jackhuang.hmcl.addon.AddonLoader;
 import org.jackhuang.hmcl.addon.AddonProjectInfo;
-import org.jackhuang.hmcl.addon.AddonProjectInfoRegistry;
-import org.jackhuang.hmcl.download.DownloadProvider;
+import org.jackhuang.hmcl.application.AddonApplication;
+import org.jackhuang.hmcl.download.DownloadSource;
 import org.jackhuang.hmcl.game.*;
 import org.jackhuang.hmcl.addon.mod.ModLoaderType;
 import org.jackhuang.hmcl.addon.RemoteAddon;
-import org.jackhuang.hmcl.addon.RemoteAddonRepository;
-import org.jackhuang.hmcl.task.FileDownloadTask;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.construct.*;
@@ -48,24 +51,23 @@ public class DownloadPage extends Control implements DecoratorPage {
     private final BooleanProperty loaded = new SimpleBooleanProperty(false);
     private final BooleanProperty loading = new SimpleBooleanProperty(false);
     private final BooleanProperty failed = new SimpleBooleanProperty(false);
-    private final RemoteAddonRepository repository;
+    private final AddonApplication.AddonSource repository;
     private final RemoteAddon addon;
     /// Localized project metadata, or null when no registry or matching project is available.
     private final @Nullable AddonProjectInfo mod;
-    private final HMCLGameInstance.Optional instanceReference;
+    private final InstanceReference instanceReference;
     private final DownloadCallback callback;
     private final DownloadListPage page;
     private final RemoteAddon.Type type;
 
     private SimpleMultimap<String, RemoteAddon.Version, List<RemoteAddon.Version>> versions;
 
-    public DownloadPage(DownloadListPage page, RemoteAddon addon, HMCLGameInstance.Optional instanceReference, @Nullable DownloadCallback callback) {
+    public DownloadPage(DownloadListPage page, RemoteAddon addon, InstanceReference instanceReference, @Nullable DownloadCallback callback) {
         this.page = page;
         this.repository = page.repository;
         this.addon = addon;
         this.type = Objects.requireNonNullElse(addon.type(), page.type);
-        @Nullable AddonProjectInfoRegistry<?> registry = AddonProjectInfoRegistry.getByAddonType(this.type);
-        this.mod = registry != null ? registry.getInfoByCurseForgeId(addon.slug()) : null;
+        this.mod = AddonApplication.getProjectInfo(this.type, addon.slug());
         this.instanceReference = instanceReference;
         this.callback = callback;
         loadAddonVersions();
@@ -78,9 +80,8 @@ public class DownloadPage extends Control implements DecoratorPage {
         setFailed(false);
 
         Task.supplyAsync(() -> {
-            Stream<RemoteAddon.Version> versions = addon.data().loadVersions(repository, page.getDownloadProvider());
-            return sortVersions(versions);
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            return sortVersions(repository.loadVersions(addon, page.getDownloadSource()));
+        }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (exception == null) {
                 this.versions = result;
 
@@ -93,7 +94,7 @@ public class DownloadPage extends Control implements DecoratorPage {
         }).start();
     }
 
-    private SimpleMultimap<String, RemoteAddon.Version, List<RemoteAddon.Version>> sortVersions(Stream<RemoteAddon.Version> versions) {
+    private SimpleMultimap<String, RemoteAddon.Version, List<RemoteAddon.Version>> sortVersions(List<RemoteAddon.Version> versions) {
         SimpleMultimap<String, RemoteAddon.Version, List<RemoteAddon.Version>> classifiedVersions
                 = new SimpleMultimap<>(HashMap::new, ArrayList::new);
         versions.forEach(version -> {
@@ -113,7 +114,7 @@ public class DownloadPage extends Control implements DecoratorPage {
         return addon;
     }
 
-    public HMCLGameInstance.Optional getInstanceOptional() {
+    public InstanceReference getInstanceOptional() {
         return instanceReference;
     }
 
@@ -145,7 +146,7 @@ public class DownloadPage extends Control implements DecoratorPage {
         if (this.callback == null) {
             saveAs(file);
         } else {
-            this.callback.download(page.getDownloadProvider(), instanceReference.repository(), instanceReference.instanceId(), addon, file);
+            this.callback.download(page.getDownloadSource(), instanceReference.repository(), instanceReference.instanceId(), addon, file);
         }
     }
 
@@ -162,11 +163,7 @@ public class DownloadPage extends Control implements DecoratorPage {
         }
 
         Controllers.taskDialog(
-                Task.composeAsync(() -> {
-                    var task = new FileDownloadTask(file.file().url(), dest, file.file().getIntegrityCheck());
-                    task.setName(file.name());
-                    return task;
-                }),
+                DownloadApplication.downloadUrlFile(file.file().url(), file.name(), dest, file.file().getIntegrityCheck()),
                 i18n("message.downloading.file", file.file().filename()),
                 TaskCancellationAction.NORMAL);
     }
@@ -205,7 +202,7 @@ public class DownloadPage extends Control implements DecoratorPage {
                 TwoLineListItem content = new TwoLineListItem();
                 HBox.setHgrow(content, Priority.ALWAYS);
                 @Nullable AddonProjectInfo mod = getSkinnable().mod;
-                content.setTitle(mod != null && I18n.isUseChinese() ? mod.displayName() : getSkinnable().addon.title());
+                content.setTitle(AddonApplication.getProjectTitle(getSkinnable().addon, mod));
                 content.setSubtitle(getSkinnable().addon.description());
                 content.getSubtitleLabel().setWrapText(true);
                 getSkinnable().addon.categories().stream()
@@ -254,7 +251,7 @@ public class DownloadPage extends Control implements DecoratorPage {
                 FXUtils.onChangeAndOperate(control.loaded, loaded -> {
                     if (control.versions == null) return;
 
-                    @Nullable HMCLGameInstance instance = control.instanceReference.instance();
+                    @Nullable ManagedGameInstance instance = control.instanceReference.instance();
                     if (instance != null) {
                         String gameVersion = instance.getVersion().toString();
                         if (!GameVersionNumber.unknown().equals(instance.getVersion())
@@ -266,14 +263,12 @@ public class DownloadPage extends Control implements DecoratorPage {
                                 resolve:
                                 for (RemoteAddon.Version addonVersion : addonVersions) {
                                     if (getSkinnable().type == RemoteAddon.Type.MOD) {
-                                        for (AddonLoader loader : addonVersion.loaders()) {
-                                            if (loader.type() instanceof ModLoaderType modLoaderType && targetLoaders.contains(modLoaderType)) {
-                                                list.getContent().addAll(
-                                                        ComponentList.createComponentListTitle(i18n("addon.download.recommend", gameVersion)),
-                                                        new AddonItem(control.addon, addonVersion, control)
-                                                );
-                                                break resolve;
-                                            }
+                                        if (AddonApplication.getLoaderTypes(addonVersion).stream().anyMatch(targetLoaders::contains)) {
+                                            list.getContent().addAll(
+                                                    ComponentList.createComponentListTitle(i18n("addon.download.recommend", gameVersion)),
+                                                    new AddonItem(control.addon, addonVersion, control)
+                                            );
+                                            break resolve;
                                         }
                                     } else {
                                         list.getContent().addAll(
@@ -376,7 +371,7 @@ public class DownloadPage extends Control implements DecoratorPage {
         public final RemoteAddon addon;
 
         /// Creates a dependency row that opens the addon's download page.
-        DependencyAddonItem(DownloadListPage page, RemoteAddon addon, HMCLGameInstance.Optional instanceReference) {
+        DependencyAddonItem(DownloadListPage page, RemoteAddon addon, InstanceReference instanceReference) {
             this.addon = addon;
 
             container.setPadding(new Insets(10, 24, 10, 24));
@@ -399,9 +394,8 @@ public class DownloadPage extends Control implements DecoratorPage {
                 fireEvent(new DialogCloseEvent());
                 Controllers.navigate(new DownloadPage(page, addon, instanceReference, callback));
             });
-            @Nullable AddonProjectInfoRegistry<?> registry = AddonProjectInfoRegistry.getByAddonType(type);
-            @Nullable AddonProjectInfo mod = registry != null ? registry.getInfoByCurseForgeId(addon.slug()) : null;
-            setTitle(mod != null && I18n.isUseChinese() ? mod.displayName() : addon.title());
+            @Nullable AddonProjectInfo mod = AddonApplication.getProjectInfo(type, addon.slug());
+            setTitle(AddonApplication.getProjectTitle(addon, mod));
             setSubtitle(addon.description());
             container.getSubtitleLabel().setWrapText(false);
             for (String category : addon.categories()) {
@@ -470,10 +464,7 @@ public class DownloadPage extends Control implements DecoratorPage {
                         graphicPane.getChildren().setAll(icon);
                     }
 
-                    Set<String> tags = new LinkedHashSet<>();
-                    for (AddonLoader loader : dataItem.loaders()) {
-                        tags.add(I18n.translateLoaderName(loader));
-                    }
+                    Set<String> tags = new LinkedHashSet<>(AddonApplication.getLoaderDisplayNames(dataItem));
                     content.addTags(tags);
 
                     descPane.getChildren().setAll(graphicPane, content);
@@ -516,11 +507,11 @@ public class DownloadPage extends Control implements DecoratorPage {
             box.getChildren().setAll(addonItem);
 
             JFXHyperlink changelogButton = new JFXHyperlink(i18n("addon.changelog"));
-            changelogButton.setOnAction(__ -> Controllers.dialog(new AddonChangelog(version, selfPage.repository, selfPage.page.getDownloadProvider())));
+            changelogButton.setOnAction(__ -> Controllers.dialog(new AddonChangelog(version, selfPage.page.getDownloadSource())));
 
             JFXHyperlink versionPageBtn = new JFXHyperlink(i18n("mods.url"));
             versionPageBtn.setDisable(true);
-            loadVersionPageUrl(version, selfPage.repository, versionPageBtn);
+            loadVersionPageUrl(version, versionPageBtn);
 
             HBox additionalBox = new HBox(changelogButton, versionPageBtn);
             box.getChildren().add(additionalBox);
@@ -599,9 +590,9 @@ public class DownloadPage extends Control implements DecoratorPage {
                         dependencies.put(dependency.getType(), Pair.pair(title, list));
                     }
 
-                    queue.add(Task.supplyAsync(Schedulers.io(), () -> dependency.load(selfPage.page.getDownloadProvider()))
+                    queue.add(Task.supplyAsync(Schedulers.io(), () -> AddonApplication.loadDependency(dependency, selfPage.page.getDownloadSource()))
                             .setSignificance(Task.Significance.MINOR)
-                            .thenAcceptAsync(Schedulers.javafx(), dep -> {
+                            .thenAcceptAsync(FXExecutors.executor(), dep -> {
                                 if (dep == RemoteAddon.BROKEN) {
                                     hasBroken.set(true);
                                     return;
@@ -633,7 +624,7 @@ public class DownloadPage extends Control implements DecoratorPage {
                         );
                     }
                 });
-            }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                 if (exception == null) {
                     dependenciesList.getContent().setAll(result.toList());
                     spinnerPane.setFailedReason(null);
@@ -645,9 +636,9 @@ public class DownloadPage extends Control implements DecoratorPage {
             }).start();
         }
 
-        private void loadVersionPageUrl(RemoteAddon.Version version, RemoteAddonRepository repo, JFXHyperlink button) {
-            Task.supplyAsync(() -> repo.getVersionPageUrl(version))
-                    .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        private void loadVersionPageUrl(RemoteAddon.Version version, JFXHyperlink button) {
+            AddonApplication.loadVersionPageUrl(version)
+                    .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                         if (exception == null && StringUtils.isNotBlank(result)) {
                             button.setExternalLink(result);
                             button.setDisable(false);
@@ -663,7 +654,7 @@ public class DownloadPage extends Control implements DecoratorPage {
     private static final class AddonChangelog extends JFXDialogLayout {
 
         /// Creates a changelog dialog with a preferred height that follows the window height.
-        public AddonChangelog(RemoteAddon.Version version, RemoteAddonRepository repo, DownloadProvider provider) {
+        public AddonChangelog(RemoteAddon.Version version, DownloadSource provider) {
             prefHeightProperty().bind(Controllers.getDecorator().contentHeightProperty().multiply(0.7));
 
             setHeading(new HBox(new Label(i18n("addon.changelog") + " - " + version.name())));
@@ -677,8 +668,8 @@ public class DownloadPage extends Control implements DecoratorPage {
             scrollPane.setHbarPolicy(ScrollPane.ScrollBarPolicy.NEVER);
             FXUtils.setOverflowHidden(scrollPane, 8);
 
-            loadChangelog(version, repo, provider, spinnerPane, scrollPane);
-            spinnerPane.setOnFailedAction(e -> loadChangelog(version, repo, provider, spinnerPane, scrollPane));
+            loadChangelog(version, provider, spinnerPane, scrollPane);
+            spinnerPane.setOnFailedAction(e -> loadChangelog(version, provider, spinnerPane, scrollPane));
 
             spinnerPane.setContent(scrollPane);
             box.getChildren().add(spinnerPane);
@@ -695,17 +686,12 @@ public class DownloadPage extends Control implements DecoratorPage {
             onEscPressed(this, closeButton::fire);
         }
 
-        private void loadChangelog(RemoteAddon.Version version, RemoteAddonRepository repo, DownloadProvider provider, SpinnerPane spinnerPane, ScrollPane scrollPane) {
+        private void loadChangelog(RemoteAddon.Version version, DownloadSource provider, SpinnerPane spinnerPane, ScrollPane scrollPane) {
             spinnerPane.setLoading(true);
-            Task.supplyAsync(() -> {
-                String raw = repo.getAddonChangelog(provider, version.projectId(), version.versionId());
-                if ("238222".equals(version.projectId())) // https://github.com/HMCL-dev/HMCL/pull/4828#issuecomment-3791068569 FUCK YOU JEI, FUCK YOU CURSEFORGE
-                    return raw;
-                return StringUtils.convertToHtml(raw);
-            }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            AddonApplication.loadChangelog(provider, version).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                 if (exception == null) {
                     String changelog = StringUtils.isNotBlank(result) ? result : i18n("addon.changelog.empty");
-                    scrollPane.setContent(FXUtils.renderAddonChangelog(changelog, repo.getBaseUrl()));
+                    scrollPane.setContent(FXUtils.renderAddonChangelog(changelog, AddonApplication.getBaseUrl(version.source())));
                     ScrollUtils.installSmoothScrolling(scrollPane);
                     spinnerPane.setFailedReason(null);
                 } else {
@@ -718,6 +704,6 @@ public class DownloadPage extends Control implements DecoratorPage {
 
     @FunctionalInterface
     public interface DownloadCallback {
-        void download(DownloadProvider downloadProvider, HMCLGameRepository repository, @Nullable GameInstanceID instanceId, RemoteAddon addon, RemoteAddon.Version file);
+        void download(DownloadSource downloadProvider, ManagedGameRepository repository, @Nullable GameInstanceID instanceId, RemoteAddon addon, RemoteAddon.Version file);
     }
 }

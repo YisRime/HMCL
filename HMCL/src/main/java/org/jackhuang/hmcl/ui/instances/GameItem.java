@@ -2,12 +2,17 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ModpackApplication;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
 import javafx.beans.property.*;
 import javafx.scene.image.Image;
 import org.jackhuang.hmcl.game.*;
 import org.jackhuang.hmcl.modpack.ModpackConfiguration;
 import org.jackhuang.hmcl.setting.GameDirectory;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
 import org.jetbrains.annotations.Nullable;
@@ -25,15 +30,17 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 public class GameItem {
     private static final ThreadPoolExecutor POOL_VERSION_RESOLVE = threadPool("VersionResolve", true, 1, 10, TimeUnit.SECONDS);
 
-    protected final HMCLGameInstance gameInstance;
+    protected final ManagedGameInstance gameInstance;
 
     private boolean initialized = false;
     private StringProperty title;
     private StringProperty tag;
     private StringProperty subtitle;
     private ObjectProperty<Image> image;
+    /// Keeps the UI-side icon adapter alive for this list item.
+    private @Nullable ReadOnlyObjectProperty<Image> observedIcon;
 
-    public GameItem(HMCLGameInstance gameInstance) {
+    public GameItem(ManagedGameInstance gameInstance) {
         this.gameInstance = gameInstance;
     }
 
@@ -41,7 +48,7 @@ public class GameItem {
         return gameInstance.getRepository().getGameDirectory();
     }
 
-    public HMCLGameRepository getRepository() {
+    public ManagedGameRepository getRepository() {
         return gameInstance.getRepository();
     }
 
@@ -49,7 +56,7 @@ public class GameItem {
         return gameInstance.getId();
     }
 
-    public HMCLGameInstance getGameInstance() {
+    public ManagedGameInstance getGameInstance() {
         return gameInstance;
     }
 
@@ -76,7 +83,7 @@ public class GameItem {
             @Nullable String gameVersion = version == GameVersionNumber.unknown() ? null : version.toString();
             @Nullable String modPackVersion = null;
             try {
-                @Nullable ModpackConfiguration<?> config = gameInstance.readModpackConfiguration();
+                @Nullable ModpackConfiguration<?> config = ModpackApplication.readModpackConfiguration(gameInstance);
                 modPackVersion = config != null ? config.getVersion() : null;
             } catch (IOException e) {
                 LOG.warning("Failed to read modpack configuration from " + getId(), e);
@@ -104,10 +111,12 @@ public class GameItem {
             } else {
                 LOG.warning("Failed to read version info from " + getId(), exception);
             }
-        }, Schedulers.javafx());
+        }, FXExecutors.executor());
 
         title.set(getId());
-        image.set(gameInstance.getIconImage());
+        ReadOnlyObjectProperty<Image> currentIcon = InstanceIcons.imageProperty(gameInstance);
+        observedIcon = currentIcon;
+        image.bind(currentIcon);
     }
 
     public ReadOnlyStringProperty titleProperty() {

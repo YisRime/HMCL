@@ -22,10 +22,10 @@ import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.modpack.ModpackExportInfo;
 import org.jackhuang.hmcl.modpack.mcbbs.McbbsModpackManifest;
-import org.jackhuang.hmcl.setting.Accounts;
+import org.jackhuang.hmcl.application.AccountApplication;
 import org.jackhuang.hmcl.setting.GameSettings;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.ScrollUtils;
@@ -43,14 +43,14 @@ import java.util.List;
 import java.util.Optional;
 import java.util.concurrent.atomic.AtomicBoolean;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.getAuthlibInjectorServers;
+import static org.jackhuang.hmcl.ui.binding.AccountBindings.getServers;
 import static org.jackhuang.hmcl.ui.export.ModpackTypeSelectionPage.*;
 import static org.jackhuang.hmcl.util.DataSizeUnit.MEGABYTES;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public final class ModpackInfoPage extends Control implements WizardPage {
     private final WizardController controller;
-    private final HMCLGameInstance gameInstance;
+    private final ManagedGameInstance gameInstance;
     private final ModpackExportInfo.Options options;
     private final boolean canIncludeLauncher;
 
@@ -72,7 +72,7 @@ public final class ModpackInfoPage extends Control implements WizardPage {
     private final SimpleBooleanProperty noCreateRemoteFiles = new SimpleBooleanProperty();
     private final SimpleBooleanProperty skipCurseForgeRemoteFiles = new SimpleBooleanProperty();
 
-    public ModpackInfoPage(WizardController controller, HMCLGameInstance gameInstance) {
+    public ModpackInfoPage(WizardController controller, ManagedGameInstance gameInstance) {
         this.controller = controller;
         this.gameInstance = gameInstance;
         this.options = controller.getSettings().get(MODPACK_INFO_OPTION);
@@ -81,7 +81,7 @@ public final class ModpackInfoPage extends Control implements WizardPage {
             throw new IllegalArgumentException("Settings.MODPACK_INFO_OPTION is required");
 
         name.set(gameInstance.getId().toString());
-        author.set(Optional.ofNullable(Accounts.getSelectedAccount()).map(Account::getProfileName).orElse(""));
+        author.set(Optional.ofNullable(AccountApplication.getSelectedAccount()).map(Account::getProfileName).orElse(""));
 
         GameSettings.Effective versionSetting = gameInstance.getEffectiveSettings();
         minMemory.set(Optional.ofNullable(versionSetting.getInheritable(GameSettings::minMemoryProperty)).orElse(0));
@@ -282,7 +282,7 @@ public final class ModpackInfoPage extends Control implements WizardPage {
                         serversSelectButton.setTitle(i18n("account.injector.server"));
                         serversSelectButton.setNullSafeConverter(AuthlibInjectorServer::getName);
                         serversSelectButton.setDescriptionConverter(AuthlibInjectorServer::getUrl);
-                        serversSelectButton.itemsProperty().set(getAuthlibInjectorServers());
+                        serversSelectButton.itemsProperty().set(getServers());
 
                         skinnable.authlibInjectorServer.bind(Bindings.createStringBinding(() -> {
                             AuthlibInjectorServer selected = serversSelectButton.getValue();

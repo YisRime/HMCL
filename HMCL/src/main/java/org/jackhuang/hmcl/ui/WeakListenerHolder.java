@@ -12,6 +12,8 @@ import javafx.collections.WeakListChangeListener;
 import org.jackhuang.hmcl.event.Event;
 import org.jackhuang.hmcl.event.EventManager;
 import org.jackhuang.hmcl.event.EventPriority;
+import org.jackhuang.hmcl.ui.binding.FXSubscriptions;
+import org.jackhuang.hmcl.util.state.ChangeSource;
 
 import java.util.ArrayList;
 import java.util.List;
@@ -19,6 +21,9 @@ import java.util.function.Consumer;
 
 public final class WeakListenerHolder {
     private final List<Object> refs = new ArrayList<>(0);
+
+    /// Framework-independent sources observed for the lifetime of this UI owner.
+    private final FXSubscriptions states = new FXSubscriptions();
 
     public WeakListenerHolder() {
     }
@@ -62,7 +67,19 @@ public final class WeakListenerHolder {
         return refs.remove(obj);
     }
 
+    /// Observes a neutral source with coalesced FX delivery and page-owned subscription lifetime.
+    public void listen(ChangeSource source, InvalidationListener listener) {
+        states.listen(source, listener);
+    }
+
+    /// Detaches a neutral source when a page changes the setting it presents.
+    public void unlisten(ChangeSource source, InvalidationListener listener) {
+        states.unlisten(source, listener);
+    }
+
+    /// Releases retained UI listeners and all neutral-source subscriptions.
     public void clear() {
+        states.close();
         refs.clear();
     }
 }

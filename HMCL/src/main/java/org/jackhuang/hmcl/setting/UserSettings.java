@@ -5,23 +5,24 @@ package org.jackhuang.hmcl.setting;
 import com.google.gson.*;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.property.*;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableSet;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonSerializable;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.util.*;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// Stores launcher settings shared by all workspaces for the current user.
 @NotNullByDefault
 @JsonAdapter(UserSettings.Adapter.class)
 @JsonSerializable
-public final class UserSettings extends ObservableSetting implements JsonSchemaSetting {
+public final class UserSettings extends JsonSetting implements JsonSchemaSetting {
     /// The JSON schema supported by this user settings store.
     public static final JsonSchema CURRENT_SCHEMA =
             new JsonSchema("user-settings", new JsonSchema.Version(1, 0, 0));
@@ -37,7 +38,7 @@ public final class UserSettings extends ObservableSetting implements JsonSchemaS
     /// Creates empty user settings with default values.
     public UserSettings() {
         tracker.markDirty(schema);
-        register();
+        registerStates();
     }
 
     /// Serializes these settings to JSON.
@@ -47,11 +48,11 @@ public final class UserSettings extends ObservableSetting implements JsonSchemaS
 
     /// The schema used by this user settings file.
     @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-    private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+    private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-    /// Returns the schema property.
-    public ObjectProperty<JsonSchema> schemaProperty() {
-        return schema;
+    /// Returns read-only state for the persisted schema.
+    public State<JsonSchema> schemaState() {
+        return schema.view();
     }
 
     /// Returns the schema used by this user settings file.
@@ -101,51 +102,123 @@ public final class UserSettings extends ObservableSetting implements JsonSchemaS
     /// A positive value retains at most that many log files, `0` uses [org.jackhuang.hmcl.util.logging.Logger#DEFAULT_LOG_RETENTION],
     /// and a negative value disables automatic cleanup.
     @SerializedName("logRetention")
-    private final IntegerProperty logRetention = new SimpleIntegerProperty(0);
+    private final MutableState<Integer> logRetention = new MutableState<>(0);
 
-    /// Returns the log retention property.
-    public IntegerProperty logRetentionProperty() {
-        return logRetention;
+    /// Returns read-only state for the configured log retention count.
+    public State<Integer> logRetentionState() {
+        return logRetention.view();
+    }
+
+    /// Returns the configured count; zero uses the default and negative values disable cleanup.
+    public int getLogRetention() {
+        return logRetention.get();
+    }
+
+    /// Sets the retention count without changing the established zero and negative-value semantics.
+    public void setLogRetention(int count) {
+        logRetention.set(count);
     }
 
     /// Whether offline accounts are enabled for this user.
     @SerializedName("enableOfflineAccount")
-    private final BooleanProperty enableOfflineAccount = new SimpleBooleanProperty(false);
+    private final MutableState<Boolean> enableOfflineAccount = new MutableState<>(false);
 
-    /// Returns the offline account enablement property.
-    public BooleanProperty enableOfflineAccountProperty() {
-        return enableOfflineAccount;
+    /// Returns read-only offline-account enablement state.
+    public State<Boolean> enableOfflineAccountState() {
+        return enableOfflineAccount.view();
     }
 
-    /// The JavaFX font antialiasing mode override.
-    @SerializedName("fontAntiAliasing")
-    private final StringProperty fontAntiAliasing = new SimpleStringProperty();
+    /// Returns whether offline accounts are enabled for this user.
+    public boolean isEnableOfflineAccount() {
+        return enableOfflineAccount.get();
+    }
 
-    /// Returns the JavaFX font antialiasing mode override property.
-    public StringProperty fontAntiAliasingProperty() {
-        return fontAntiAliasing;
+    /// Updates offline-account enablement and notifies persistence on the publishing thread.
+    public void setEnableOfflineAccount(boolean enabled) {
+        enableOfflineAccount.set(enabled);
+    }
+
+    /// The persisted font antialiasing mode name, or null to use the presentation default.
+    @SerializedName("fontAntiAliasing")
+    private final MutableState<@Nullable String> fontAntiAliasing = new MutableState<>(null);
+
+    /// Returns read-only state for the optional font antialiasing mode name.
+    public State<@Nullable String> fontAntiAliasingState() {
+        return fontAntiAliasing.view();
+    }
+
+    /// Returns the persisted mode name without resolving a display-framework type.
+    public @Nullable String getFontAntiAliasing() {
+        return fontAntiAliasing.get();
+    }
+
+    /// Stores a mode name, or null to restore the presentation default.
+    public void setFontAntiAliasing(@Nullable String mode) {
+        fontAntiAliasing.set(mode);
     }
 
     /// User-added Java executable paths.
     @SerializedName("userJava")
-    private final ObservableSet<String> userJava = FXCollections.observableSet(new LinkedHashSet<>());
+    private final MutableState<@Unmodifiable Set<String>> userJava = new MutableState<>(Set.of());
 
-    /// Returns user-added Java executable paths.
-    public ObservableSet<String> getUserJava() {
-        return userJava;
+    /// Returns an immutable snapshot of user-added Java executable paths.
+    public @Unmodifiable Set<String> getUserJava() {
+        return userJava.get();
+    }
+
+    /// Returns read-only state for user-added Java executable paths.
+    public State<@Unmodifiable Set<String>> userJavaState() {
+        return userJava.view();
+    }
+
+    /// Adds a Java executable path, returning whether membership changed.
+    public boolean addUserJava(String path) {
+        return updatePath(userJava, path, true);
+    }
+
+    /// Removes a Java executable path, returning whether membership changed.
+    public boolean removeUserJava(String path) {
+        return updatePath(userJava, path, false);
     }
 
     /// Disabled Java executable paths.
     @SerializedName("disabledJava")
-    private final ObservableSet<String> disabledJava = FXCollections.observableSet(new LinkedHashSet<>());
+    private final MutableState<@Unmodifiable Set<String>> disabledJava = new MutableState<>(Set.of());
 
-    /// Returns disabled Java executable paths.
-    public ObservableSet<String> getDisabledJava() {
-        return disabledJava;
+    /// Returns an immutable snapshot of disabled Java executable paths.
+    public @Unmodifiable Set<String> getDisabledJava() {
+        return disabledJava.get();
     }
 
-    /// Gson adapter for observable user settings.
-    static final class Adapter extends ObservableSetting.Adapter<UserSettings> {
+    /// Returns read-only state for disabled Java executable paths.
+    public State<@Unmodifiable Set<String>> disabledJavaState() {
+        return disabledJava.view();
+    }
+
+    /// Disables a Java executable path, returning whether membership changed.
+    public boolean addDisabledJava(String path) {
+        return updatePath(disabledJava, path, true);
+    }
+
+    /// Removes a disabled path, returning whether membership changed.
+    public boolean removeDisabledJava(String path) {
+        return updatePath(disabledJava, path, false);
+    }
+
+    /// Commits one membership edit atomically while retaining insertion order and old snapshots.
+    private static boolean updatePath(MutableState<@Unmodifiable Set<String>> state, String path, boolean add) {
+        Objects.requireNonNull(path);
+        AtomicBoolean changed = new AtomicBoolean();
+        state.update(current -> {
+            Set<String> updated = new LinkedHashSet<>(current);
+            changed.set(add ? updated.add(path) : updated.remove(path));
+            return changed.get() ? Collections.unmodifiableSet(updated) : current;
+        });
+        return changed.get();
+    }
+
+    /// Gson adapter for framework-independent user settings.
+    static final class Adapter extends JsonSetting.Adapter<UserSettings> {
         /// Creates an empty user settings instance during deserialization.
         @Override
         protected UserSettings createInstance() {

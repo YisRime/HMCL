@@ -5,13 +5,14 @@ package org.jackhuang.hmcl.game;
 import fi.iki.elonen.NanoHTTPD;
 import org.jackhuang.hmcl.auth.AuthenticationException;
 import org.jackhuang.hmcl.auth.OAuth;
+import org.jackhuang.hmcl.auth.OAuthPageRenderer;
 import org.jackhuang.hmcl.event.Event;
 import org.jackhuang.hmcl.event.EventManager;
-import org.jackhuang.hmcl.theme.Themes;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.IOUtils;
 import org.jackhuang.hmcl.util.io.JarUtils;
 import org.jackhuang.hmcl.util.io.NetworkUtils;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
 import java.security.SecureRandom;
@@ -29,6 +30,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
     private final int port;
+    private final @Nullable OAuthPageRenderer pageRenderer;
     private final CompletableFuture<String> future = new CompletableFuture<>();
     private final String codeVerifier;
     private final String state;
@@ -37,10 +39,11 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
 
     private String idToken;
 
-    private OAuthServer(int port) {
+    private OAuthServer(int port, @Nullable OAuthPageRenderer pageRenderer) {
         super("localhost", port);
 
         this.port = port;
+        this.pageRenderer = pageRenderer;
 
         var encoder = Base64.getUrlEncoder().withoutPadding();
         var random = new SecureRandom();
@@ -128,10 +131,11 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
             future.completeExceptionally(new AuthenticationException("Failed to authenticate: missing authorization code"));
         }
 
+        String styleSheet = pageRenderer != null ? pageRenderer.styleSheet() : "";
         String html;
         try {
             html = IOUtils.readFullyAsString(OAuthServer.class.getResourceAsStream("/assets/microsoft_auth.html"))
-                    .replace("%style%", Themes.getTheme().toColorScheme().toStyleSheet().replace("-monet", "--monet"))
+                    .replace("%style%", styleSheet)
                     .replace("%lang%", Locale.getDefault().toLanguageTag())
                     .replace("%success%", i18n("message.success"))
                     .replace("%ok%", i18n("button.ok"))
@@ -159,6 +163,16 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
     }
 
     public static class Factory implements OAuth.Callback {
+        /// The renderer supplied by the presentation composition, or `null` before configuration.
+        private volatile @Nullable OAuthPageRenderer pageRenderer;
+
+        /// Configures the presentation renderer used for future callback pages.
+        ///
+        /// @param renderer the stylesheet renderer
+        public void setPageRenderer(OAuthPageRenderer renderer) {
+            this.pageRenderer = renderer;
+        }
+
         public final EventManager<GrantDeviceCodeEvent> onGrantDeviceCode = new EventManager<>();
         public final EventManager<LoginCompletedDeviceCodeEvent> onLoginCompletedDeviceCode = new EventManager<>();
         public final EventManager<OpenBrowserEvent> onOpenBrowserAuthorizationCode = new EventManager<>();
@@ -173,7 +187,7 @@ public final class OAuthServer extends NanoHTTPD implements OAuth.Session {
             IOException exception = null;
             for (int port : new int[]{29111, 29112, 29113, 29114, 29115}) {
                 try {
-                    OAuthServer server = new OAuthServer(port);
+                    OAuthServer server = new OAuthServer(port, pageRenderer);
                     server.start(NanoHTTPD.SOCKET_READ_TIMEOUT, true);
                     return server;
                 } catch (IOException e) {

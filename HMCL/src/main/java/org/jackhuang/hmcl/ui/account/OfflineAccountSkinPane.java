@@ -15,14 +15,17 @@ import javafx.scene.input.DragEvent;
 import javafx.scene.input.TransferMode;
 import javafx.scene.layout.*;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.auth.offline.OfflineAccount;
+import org.jackhuang.hmcl.application.AccountApplication;
+import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.offline.Skin;
 import org.jackhuang.hmcl.auth.yggdrasil.TextureModel;
-import org.jackhuang.hmcl.game.TexturesLoader;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.image.TexturesLoader;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.construct.*;
+import org.jackhuang.hmcl.ui.image.RasterImages;
 import org.jackhuang.hmcl.ui.skin.SkinCanvas;
 import org.jackhuang.hmcl.ui.skin.animation.SkinAniRunning;
 import org.jackhuang.hmcl.ui.skin.animation.SkinAniWavingArms;
@@ -38,7 +41,7 @@ import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public class OfflineAccountSkinPane extends StackPane {
-    private final OfflineAccount account;
+    private final Account account;
 
     private final MultiFileItem<Skin.Type> skinItem = new MultiFileItem<>();
     private final JFXTextField cslApiField = new JFXTextField();
@@ -48,7 +51,7 @@ public class OfflineAccountSkinPane extends StackPane {
 
     private final InvalidationListener skinBinding;
 
-    public OfflineAccountSkinPane(OfflineAccount account) {
+    public OfflineAccountSkinPane(Account account) {
         this.account = account;
 
         getStyleClass().add("skin-pane");
@@ -110,22 +113,23 @@ public class OfflineAccountSkinPane extends StackPane {
         modelCombobox.setConverter(stringConverter(model -> i18n("account.skin.model." + model.modelName)));
         modelCombobox.getItems().setAll(TextureModel.WIDE, TextureModel.SLIM);
 
-        if (account.getSkin() == null) {
+        Skin currentSkin = AccountApplication.getOfflineSkin(account);
+        if (currentSkin == null) {
             skinItem.setSelectedData(Skin.Type.DEFAULT);
             modelCombobox.setValue(TextureModel.WIDE);
         } else {
-            skinItem.setSelectedData(account.getSkin().type());
-            cslApiField.setText(account.getSkin().cslApi());
-            modelCombobox.setValue(account.getSkin().textureModel());
-            skinSelector.setValue(account.getSkin().localSkinPath());
-            capeSelector.setValue(account.getSkin().localCapePath());
+            skinItem.setSelectedData(currentSkin.type());
+            cslApiField.setText(currentSkin.cslApi());
+            modelCombobox.setValue(currentSkin.textureModel());
+            skinSelector.setValue(currentSkin.localSkinPath());
+            capeSelector.setValue(currentSkin.localCapePath());
         }
 
         PauseTransition pauseTransition = new PauseTransition(Duration.seconds(1));
 
         Runnable loadSkin = () -> {
-            getSkin().load(account.getProfileName())
-                    .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            AccountApplication.loadOfflineSkin(getSkin(), account.getProfileName())
+                    .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                         if (exception != null) {
                             LOG.warning("Failed to load skin", exception);
                             Controllers.showToast(i18n("message.failed"));
@@ -140,9 +144,9 @@ public class OfflineAccountSkinPane extends StackPane {
                                 return;
                             }
                             canvas.updateSkin(
-                                    result.skin() != null ? result.skin().image() : TexturesLoader.getDefaultSkin(uuid).image(),
+                                    result.skin() != null ? RasterImages.toFX(result.skin().image()) : TexturesLoader.getDefaultSkin(uuid).image(),
                                     result.model() == TextureModel.SLIM,
-                                    result.cape() != null ? result.cape().image() : null);
+                                    result.cape() != null ? RasterImages.toFX(result.cape().image()) : null);
                         }
                     }).start();
         };
@@ -226,7 +230,7 @@ public class OfflineAccountSkinPane extends StackPane {
         JFXButton acceptButton = new JFXButton(i18n("button.ok"));
         acceptButton.getStyleClass().add("dialog-accept");
         acceptButton.setOnAction(e -> {
-            account.setSkin(getSkin());
+            AccountApplication.setOfflineSkin(account, getSkin());
             fireEvent(new DialogCloseEvent());
         });
 

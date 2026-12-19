@@ -2,7 +2,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.auth.offline;
 
-import org.glavo.png.javafx.PNGJavaFXUtils;
 import org.glavo.uuid.UUIDs;
 import org.jackhuang.hmcl.auth.yggdrasil.GameProfile;
 import org.jackhuang.hmcl.auth.yggdrasil.TextureModel;
@@ -10,6 +9,7 @@ import org.jackhuang.hmcl.util.KeyUtils;
 import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
 import org.jackhuang.hmcl.util.io.HttpServer;
+import org.jetbrains.annotations.Nullable;
 
 import java.io.ByteArrayInputStream;
 import java.io.IOException;
@@ -108,12 +108,12 @@ public class YggdrasilServer extends HttpServer {
         }
     }
 
-    private Response texture(Request request) {
+    /// Serves immutable texture pixels as PNG without linking a JavaFX encoder.
+    private Response texture(Request request) throws IOException {
         String hash = request.getPathVariables().group("hash");
-
-        if (Texture.hasTexture(hash)) {
-            Texture texture = Texture.getTexture(hash);
-            byte[] data = PNGJavaFXUtils.writeImageToArray(texture.image());
+        @Nullable Texture texture = Texture.getTexture(hash);
+        if (texture != null) {
+            byte[] data = texture.image().toPng();
             Response response = newFixedLengthResponse(Response.Status.OK, "image/png", new ByteArrayInputStream(data), data.length);
             response.addHeader("Etag", String.format("\"%s\"", hash));
             response.addHeader("Cache-Control", "max-age=2592000, public");

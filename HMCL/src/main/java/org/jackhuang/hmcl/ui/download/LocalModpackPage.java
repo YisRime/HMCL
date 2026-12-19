@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.download;
 
+import org.jackhuang.hmcl.application.InstanceApplication;
+
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import javafx.application.Platform;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -10,15 +13,14 @@ import javafx.collections.ObservableList;
 import javafx.collections.ObservableSet;
 import javafx.collections.transformation.FilteredList;
 import javafx.stage.FileChooser;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
 import org.jackhuang.hmcl.game.ManuallyCreatedModpackException;
 import org.jackhuang.hmcl.application.ModpackApplication;
 import org.jackhuang.hmcl.modpack.Modpack;
 import org.jackhuang.hmcl.modpack.ModpackFile;
 import org.jackhuang.hmcl.modpack.ModpackManifest;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -30,7 +32,6 @@ import org.jackhuang.hmcl.ui.wizard.WizardController;
 import org.jackhuang.hmcl.util.SettingsMap;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jetbrains.annotations.Contract;
 import org.jetbrains.annotations.Nullable;
 
 import java.nio.file.Path;
@@ -59,7 +60,7 @@ public final class LocalModpackPage extends ModpackPage {
                 new FilteredList<>(allFiles, ModpackFile::optional),
                 excludedFiles)));
 
-        HMCLGameRepository repository = controller.getSettings().get(ModpackPage.REPOSITORY);
+        ManagedGameRepository repository = controller.getSettings().get(ModpackPage.REPOSITORY);
 
         String name = controller.getSettings().get(MODPACK_NAME);
         if (name != null) {
@@ -71,7 +72,7 @@ public final class LocalModpackPage extends ModpackPage {
                     txtModpackName.getValidators().setAll(
                             new RequiredValidator(),
                             new Validator(i18n("install.new_game.already_exists"), str -> !repository.instanceIdConflicts(str)),
-                            new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId));
+                            new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId));
                 } else {
                     txtModpackName.getValidators().setAll(
                             new RequiredValidator(),
@@ -79,7 +80,7 @@ public final class LocalModpackPage extends ModpackPage {
                                     && GameDirectoryManager.getGameDirectories().stream()
                                     .noneMatch(existingProfile ->
                                             str.equals(GameDirectoryManager.getGameDirectoryCustomName(existingProfile)))),
-                            new Validator(i18n("install.new_game.malformed"), HMCLGameRepository::isValidInstanceId));
+                            new Validator(i18n("install.new_game.malformed"), InstanceApplication::isValidInstanceId));
                 }
             });
         }
@@ -105,7 +106,7 @@ public final class LocalModpackPage extends ModpackPage {
 
         showSpinner();
         Task.supplyAsync(() -> ModpackApplication.readModpackManifest(selectedFile))
-                .whenCompleteAsync(Schedulers.javafx(), (manifest, exception) -> {
+                .whenCompleteAsync(FXExecutors.executor(), (manifest, exception) -> {
                     if (exception instanceof ManuallyCreatedModpackException) {
                         hideSpinner();
                         nameProperty.set(FileUtils.getName(selectedFile));
@@ -139,7 +140,7 @@ public final class LocalModpackPage extends ModpackPage {
 
                         if (name == null) {
                             // trim: https://github.com/HMCL-dev/HMCL/issues/962
-                            txtModpackName.setText(processModpackName(manifest.getName()));
+                            txtModpackName.setText(ModpackApplication.processModpackName(manifest.getName()));
                         }
 
                         btnDescription.setVisible(StringUtils.isNotBlank(manifest.getDescription()));
@@ -160,8 +161,8 @@ public final class LocalModpackPage extends ModpackPage {
         Objects.requireNonNull(manifest);
         loadingOptionalFiles.set(true);
         loadedOptionalFiles.set(false);
-        Task.supplyAsync(() -> manifest.getManifest().getProvider().loadFiles(DownloadProviders.getDownloadProvider(), manifest.getManifest()))
-                .whenCompleteAsync(Schedulers.javafx(), (manifest1, exception) -> {
+        Task.supplyAsync(() -> ModpackApplication.loadOptionalFiles(manifest))
+                .whenCompleteAsync(FXExecutors.executor(), (manifest1, exception) -> {
                     loadingOptionalFiles.set(false);
                     List<? extends ModpackFile> files = ((ModpackManifest.SupportOptional) manifest1).getFiles();
                     manifest.setManifest(manifest1);
@@ -212,17 +213,6 @@ public final class LocalModpackPage extends ModpackPage {
     protected void onDescribe() {
         if (manifest != null)
             Controllers.navigate(new WebPage(i18n("modpack.description"), manifest.getDescription()));
-    }
-
-    @Contract("null->null;!null->!null")
-    public static @Nullable String processModpackName(@Nullable String name) {
-        if (name == null)
-            return null;
-
-        return name.trim()
-                .replace(':', '_')
-                .replace('/', '_')
-                .replace('\\', '_');
     }
 
     public static final SettingsMap.Key<Path> MODPACK_FILE = new SettingsMap.Key<>("MODPACK_FILE");

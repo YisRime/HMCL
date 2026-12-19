@@ -46,10 +46,9 @@ import javafx.stage.StageStyle;
 import javafx.stage.Window;
 import javafx.stage.WindowEvent;
 import javafx.util.Duration;
-import org.jackhuang.hmcl.Launcher;
-import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorDnD;
-import org.jackhuang.hmcl.setting.SettingsManager;
-import org.jackhuang.hmcl.theme.Themes;
+import org.jackhuang.hmcl.ui.account.AuthlibInjectorDnD;
+import org.jackhuang.hmcl.application.SettingsApplication;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.DialogUtils;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -695,10 +694,10 @@ public final class Decorator {
     ///
     /// @return the initial content bounds in JavaFX screen coordinates
     private Rectangle2D initialContentBounds() {
-        double initialContentWidth = Math.max(MIN_CONTENT_WIDTH, SettingsManager.state().getWidth());
-        double initialContentHeight = Math.max(MIN_CONTENT_HEIGHT, SettingsManager.state().getHeight());
-        double initialContentX = SettingsManager.state().getX() * PRIMARY_SCREEN_BOUNDS.getWidth();
-        double initialContentY = SettingsManager.state().getY() * PRIMARY_SCREEN_BOUNDS.getHeight();
+        double initialContentWidth = Math.max(MIN_CONTENT_WIDTH, SettingsApplication.state().getWidth());
+        double initialContentHeight = Math.max(MIN_CONTENT_HEIGHT, SettingsApplication.state().getHeight());
+        double initialContentX = SettingsApplication.state().getX() * PRIMARY_SCREEN_BOUNDS.getWidth();
+        double initialContentY = SettingsApplication.state().getY() * PRIMARY_SCREEN_BOUNDS.getHeight();
 
         boolean visible = false;
         for (Screen screen : Screen.getScreens()) {
@@ -724,10 +723,10 @@ public final class Decorator {
     ///
     /// @param bounds the content bounds in JavaFX screen coordinates
     private void saveContentBounds(Rectangle2D bounds) {
-        SettingsManager.state().setX(bounds.getMinX() / PRIMARY_SCREEN_BOUNDS.getWidth());
-        SettingsManager.state().setY(bounds.getMinY() / PRIMARY_SCREEN_BOUNDS.getHeight());
-        SettingsManager.state().setWidth(bounds.getWidth());
-        SettingsManager.state().setHeight(bounds.getHeight());
+        SettingsApplication.state().setX(bounds.getMinX() / PRIMARY_SCREEN_BOUNDS.getWidth());
+        SettingsApplication.state().setY(bounds.getMinY() / PRIMARY_SCREEN_BOUNDS.getHeight());
+        SettingsApplication.state().setWidth(bounds.getWidth());
+        SettingsApplication.state().setHeight(bounds.getHeight());
     }
 
     /// Returns the preferred style for the configured native-decoration policy and current theme.
@@ -1040,10 +1039,10 @@ public final class Decorator {
                             new KeyValue(root.opacityProperty(), 0, Motion.EASE),
                             new KeyValue(root.scaleXProperty(), 0.8, Motion.EASE),
                             new KeyValue(root.scaleYProperty(), 0.8, Motion.EASE)));
-            playWindowAnimation(timeline, Launcher::stopApplication);
+            playWindowAnimation(timeline, Controllers::stopApplication);
         } else {
             stopWindowAnimation();
-            Launcher.stopApplication();
+            Controllers.stopApplication();
         }
     }
 

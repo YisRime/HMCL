@@ -30,7 +30,7 @@ public final class AuthlibInjectorServerListTest {
                 {"meta":{"serverName":"Example"}}
                 """, 123L);
         AuthlibInjectorServerList list = new AuthlibInjectorServerList();
-        list.getServers().add(server);
+        list.addServer(server);
 
         JsonObject serialized = JsonParser.parseString(
                 LauncherSettings.SETTINGS_GSON.toJson(list, AuthlibInjectorServerList.class)).getAsJsonObject();

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXCheckBox;
 import com.jfoenix.controls.JFXPopup;
@@ -19,13 +21,14 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.WorldApplication;
 import org.jackhuang.hmcl.game.World;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.construct.*;
-import org.jackhuang.hmcl.util.ChunkBaseApp;
 import org.jackhuang.hmcl.util.i18n.I18n;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.versioning.GameVersionNumber;
@@ -53,7 +56,7 @@ public final class WorldListPage extends ListPaneBase<World> {
 
     private Path savesDir;
     private List<World> worlds;
-    private @Nullable HMCLGameInstance gameInstance;
+    private @Nullable ManagedGameInstance gameInstance;
     private final BooleanProperty supportQuickPlay = new SimpleBooleanProperty(this, "supportQuickPlay", false);
 
     private int refreshCount = 0;
@@ -61,7 +64,7 @@ public final class WorldListPage extends ListPaneBase<World> {
     /// Creates a world list that reloads when `instanceContext` changes.
     ///
     /// @param instanceContext the parent page's instance property
-    public WorldListPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public WorldListPage(ObservableValue<? extends InstanceReference> instanceContext) {
         Objects.requireNonNull(instanceContext, "instanceContext");
         FXUtils.applyDragListener(this, it -> "zip".equals(FileUtils.getExtension(it)), modpacks -> {
             installWorld(modpacks.get(0));
@@ -100,7 +103,7 @@ public final class WorldListPage extends ListPaneBase<World> {
         return new WorldCell(listView, this);
     }
 
-    public void loadInstance(HMCLGameInstance.Optional instance) {
+    public void loadInstance(InstanceReference instance) {
         this.gameInstance = instance.instance();
         this.savesDir = gameInstance != null ? gameInstance.getSavesDirectory() : null;
         refresh();
@@ -124,20 +127,20 @@ public final class WorldListPage extends ListPaneBase<World> {
             return;
 
         int currentRefresh = ++refreshCount;
-        HMCLGameInstance gameInstance = this.gameInstance;
+        ManagedGameInstance gameInstance = this.gameInstance;
 
         setLoading(true);
         Task.supplyAsync(Schedulers.io(), () -> {
             // Ensure the game version number is parsed
             gameInstance.getVersion();
-            return World.getWorlds(savesDir);
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+            return WorldApplication.listWorlds(savesDir);
+        }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (refreshCount != currentRefresh) {
                 // A newer refresh task is running, discard this result
                 return;
             }
 
-            supportQuickPlay.set(World.supportQuickPlay(gameInstance.getVersion()));
+            supportQuickPlay.set(WorldApplication.supportsQuickPlay(gameInstance.getVersion()));
 
             worlds = result;
             updateWorldList();
@@ -173,14 +176,14 @@ public final class WorldListPage extends ListPaneBase<World> {
     private void installWorld(Path zipFile) {
         // Only accept one world file because user is required to confirm the new world name
         // Or too many input dialogs are popped.
-        Task.supplyAsync(() -> new World(zipFile))
-                .thenAcceptAsync(Schedulers.javafx(), world -> {
+        Task.supplyAsync(() -> WorldApplication.parseWorldArchive(zipFile))
+                .thenAcceptAsync(FXExecutors.executor(), world -> {
                     Controllers.prompt(i18n("world.name.enter"), (name, handler) -> {
-                        Task.runAsync(() -> world.install(savesDir, name))
-                                .thenRunAsync(Schedulers.javafx(), () -> {
+                        Task.runAsync(() -> WorldApplication.installWorld(world, savesDir, name))
+                                .thenRunAsync(FXExecutors.executor(), () -> {
                                     handler.resolve();
                                     refresh();
-                                }).whenCompleteAsync(Schedulers.javafx(), (ignored, e) -> {
+                                }).whenCompleteAsync(FXExecutors.executor(), (ignored, e) -> {
                                     if (e == null) return;
                                     if (e instanceof FileAlreadyExistsException)
                                         handler.reject(i18n("world.add.failed", i18n("world.add.already_exists")));
@@ -190,7 +193,7 @@ public final class WorldListPage extends ListPaneBase<World> {
                                         handler.reject(i18n("world.add.failed", e.getClass().getName() + ": " + e.getLocalizedMessage()));
                                 }).start();
                     }, world.getWorldName(), new Validator(i18n("install.new_game.malformed"), FileUtils::isNameValid));
-                }).whenCompleteAsync(Schedulers.javafx(), (ignored, e) -> {
+                }).whenCompleteAsync(FXExecutors.executor(), (ignored, e) -> {
                     if (e == null) return;
                     LOG.warning("Unable to parse world file " + zipFile, e);
                     Controllers.dialog(i18n("world.add.invalid"));
@@ -320,12 +323,13 @@ public final class WorldListPage extends ListPaneBase<World> {
         protected void updateListItem(@Nullable World world) {
             if (world == null) {
                 content.getTags().clear();
+                WorldIcons.detach(imageView.imageProperty());
                 imageView.setImage(null);
                 leftTooltip.setText("");
                 content.setTitle("");
                 content.setSubtitle("");
             } else {
-                imageView.setImage(world.getIcon() == null ? FXUtils.newBuiltinImage("/assets/img/unknown_server.png") : world.getIcon());
+                WorldIcons.attach(world, imageView.imageProperty());
                 leftTooltip.setText(world.getFile().toString());
                 content.setTitle(world.getWorldName() != null ? parseColorEscapes(world.getWorldName()) : "");
 
@@ -367,17 +371,9 @@ public final class WorldListPage extends ListPaneBase<World> {
 
             popupMenu.getContent().add(new IconedMenuItem(SVG.SETTINGS, i18n("world.manage.button"), () -> page.showManagePage(world), popup));
 
-            if (ChunkBaseApp.isSupported(world)) {
-                popupMenu.getContent().addAll(
-                        new MenuSeparator(),
-                        new IconedMenuItem(SVG.EXPLORE, i18n("world.chunkbase.seed_map"), () -> ChunkBaseApp.openSeedMap(world), popup),
-                        new IconedMenuItem(SVG.VISIBILITY, i18n("world.chunkbase.stronghold"), () -> ChunkBaseApp.openStrongholdFinder(world), popup),
-                        new IconedMenuItem(SVG.FORT, i18n("world.chunkbase.nether_fortress"), () -> ChunkBaseApp.openNetherFortressFinder(world), popup)
-                );
-
-                if (ChunkBaseApp.supportEndCity(world)) {
-                    popupMenu.getContent().add(new IconedMenuItem(SVG.LOCATION_CITY, i18n("world.chunkbase.end_city"), () -> ChunkBaseApp.openEndCityFinder(world), popup));
-                }
+            if (!WorldApplication.chunkBaseTools(world).isEmpty()) {
+                popupMenu.getContent().add(new MenuSeparator());
+                ChunkBaseMenuItems.addItems(popupMenu, world, popup);
             }
 
             IconedMenuItem exportMenuItem = new IconedMenuItem(SVG.OUTPUT, i18n("world.export"), () -> page.export(world), popup);

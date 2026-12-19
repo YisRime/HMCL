@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui;
 
+import org.jackhuang.hmcl.application.LogApplication;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+
 import com.jfoenix.controls.JFXButton;
 import javafx.beans.property.BooleanProperty;
 import javafx.beans.property.SimpleBooleanProperty;
@@ -21,42 +24,25 @@ import javafx.stage.Stage;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.game.*;
 import org.jackhuang.hmcl.launch.ProcessListener;
-import org.jackhuang.hmcl.setting.StyleSheets;
-import org.jackhuang.hmcl.task.Schedulers;
-import org.jackhuang.hmcl.task.Task;
-import org.jackhuang.hmcl.theme.Themes;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
+import org.jackhuang.hmcl.ui.theme.Themes;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.construct.SpinnerPane;
 import org.jackhuang.hmcl.ui.construct.TwoLineListItem;
 import org.jackhuang.hmcl.util.Log4jLevel;
-import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.logging.Logger;
 import org.jackhuang.hmcl.util.platform.*;
 
-import java.io.IOException;
-import java.lang.management.ManagementFactory;
-import java.nio.file.Files;
-import java.nio.file.Path;
-import java.nio.file.Paths;
-import java.nio.file.attribute.FileTime;
-import java.time.Instant;
-import java.time.LocalDateTime;
-import java.time.format.DateTimeFormatter;
 import java.util.*;
-import java.util.concurrent.CompletableFuture;
-import java.util.regex.Matcher;
-import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 import static org.jackhuang.hmcl.util.DataSizeUnit.MEGABYTES;
-import static org.jackhuang.hmcl.util.Pair.pair;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public class GameCrashWindow extends Stage {
-    private final HMCLGameInstance gameInstance;
+    private final ManagedGameInstance gameInstance;
     private final String memory;
     private final String total_memory;
     private final String java;
@@ -72,7 +58,7 @@ public class GameCrashWindow extends Stage {
 
     private final List<Log> logs;
 
-    public GameCrashWindow(ManagedProcess managedProcess, ProcessListener.ExitType exitType, HMCLGameInstance gameInstance, LaunchOptions launchOptions, List<Log> logs) {
+    public GameCrashWindow(ManagedProcess managedProcess, ProcessListener.ExitType exitType, ManagedGameInstance gameInstance, LaunchOptions launchOptions, List<Log> logs) {
         Themes.applyNativeDarkMode(this);
 
         this.managedProcess = managedProcess;
@@ -104,104 +90,35 @@ public class GameCrashWindow extends Stage {
         analyzeCrashReport();
     }
 
-    @SuppressWarnings("unchecked")
     private void analyzeCrashReport() {
         loading.set(true);
-        Task.allOf(Task.supplyAsync(() -> {
-            String rawLog = logs.stream().map(Log::getLog).collect(Collectors.joining("\n"));
-
-            // Get the crash-report from the crash-reports/xxx, or the output of console.
-            String crashReport = null;
-            try {
-                crashReport = CrashReportAnalyzer.findCrashReport(rawLog);
-            } catch (IOException e) {
-                LOG.warning("Failed to read crash report", e);
-            }
-            if (crashReport == null) {
-                crashReport = CrashReportAnalyzer.extractCrashReport(rawLog);
-            }
-
-            return pair(CrashReportAnalyzer.analyze(rawLog), crashReport != null ? CrashReportAnalyzer.findKeywordsFromCrashReport(crashReport) : new HashSet<>());
-        }), Task.supplyAsync(() -> {
-            Path runDirectory = gameInstance.getRunDirectory();
-            Path latestLog = runDirectory.resolve("logs/latest.log");
-            if (!Files.isReadable(latestLog)) {
-                return pair(new HashSet<CrashReportAnalyzer.Result>(), new HashSet<String>());
-            }
-
-            String log;
-            try {
-                log = FileUtils.readTextMaybeNativeEncoding(latestLog);
-            } catch (IOException e) {
-                LOG.warning("Failed to read logs/latest.log", e);
-                return pair(new HashSet<CrashReportAnalyzer.Result>(), new HashSet<String>());
-            }
-
-            return pair(CrashReportAnalyzer.analyze(log), CrashReportAnalyzer.findKeywordsFromCrashReport(log));
-        })).whenCompleteAsync(Schedulers.javafx(), (taskResult, exception) -> {
+        LogApplication.analyzeGameCrash(gameInstance, logs).whenCompleteAsync((analysis, exception) -> {
             loading.set(false);
 
             if (exception != null) {
                 LOG.warning("Failed to analyze crash report", exception);
                 reasonTextFlow.getChildren().setAll(FXUtils.parseSegment(i18n("game.crash.reason.unknown"), Controllers::onHyperlinkAction));
             } else {
-                EnumMap<CrashReportAnalyzer.Rule, CrashReportAnalyzer.Result> results = new EnumMap<>(CrashReportAnalyzer.Rule.class);
-                Set<String> keywords = new HashSet<>();
-                for (Pair<Set<CrashReportAnalyzer.Result>, Set<String>> pair : (List<Pair<Set<CrashReportAnalyzer.Result>, Set<String>>>) (List<?>) taskResult) {
-                    for (CrashReportAnalyzer.Result result : pair.getKey()) {
-                        results.put(result.rule(), result);
-                    }
-                    keywords.addAll(pair.getValue());
-                }
+                List<LogApplication.CrashReason> reasons = analysis.reasons();
+                Set<String> keywords = analysis.keywords();
 
                 List<Node> segments = new ArrayList<>(FXUtils.parseSegment(i18n("game.crash.feedback"), Controllers::onHyperlinkAction));
 
-                LOG.info("Number of reasons: " + results.size());
-                if (results.size() > 1) {
+                LOG.info("Number of reasons: " + reasons.size());
+                if (reasons.size() > 1) {
                     segments.add(new Text("\n"));
                     segments.addAll(FXUtils.parseSegment(i18n("game.crash.reason.multiple"), Controllers::onHyperlinkAction));
                 } else {
                     segments.add(new Text("\n\n"));
                 }
 
-                for (CrashReportAnalyzer.Result result : results.values()) {
-                    String message;
-                    switch (result.rule()) {
-                        case TOO_OLD_JAVA:
-                            message = i18n("game.crash.reason.too_old_java", CrashReportAnalyzer.getJavaVersionFromMajorVersion(Integer.parseInt(result.matcher().group("expected"))));
-                            break;
-                        case MOD_RESOLUTION_CONFLICT:
-                        case MOD_RESOLUTION_MISSING:
-                        case MOD_RESOLUTION_COLLECTION:
-                            message = i18n("game.crash.reason." + result.rule().name().toLowerCase(Locale.ROOT),
-                                    translateFabricModId(result.matcher().group("sourcemod")),
-                                    parseFabricModId(result.matcher().group("destmod")),
-                                    parseFabricModId(result.matcher().group("destmod")));
-                            break;
-                        case MOD_RESOLUTION_MISSING_MINECRAFT:
-                            message = i18n("game.crash.reason." + result.rule().name().toLowerCase(Locale.ROOT),
-                                    translateFabricModId(result.matcher().group("mod")),
-                                    result.matcher().group("version"));
-                            break;
-                        case MOD_FOREST_OPTIFINE:
-                        case TWILIGHT_FOREST_OPTIFINE:
-                        case PERFORMANT_FOREST_OPTIFINE:
-                        case JADE_FOREST_OPTIFINE:
-                        case NEOFORGE_FOREST_OPTIFINE:
-                            message = i18n("game.crash.reason.mod", "OptiFine");
-                            LOG.info("Crash cause: " + result.rule() + ": " + i18n("game.crash.reason.mod", "OptiFine"));
-                            break;
-                        default:
-                            message = i18n("game.crash.reason." + result.rule().name().toLowerCase(Locale.ROOT),
-                                    Arrays.stream(result.rule().getGroupNames()).map(groupName -> result.matcher().group(groupName))
-                                            .toArray());
-                            break;
-                    }
-                    LOG.info("Crash cause: " + result.rule() + ": " + message);
+                for (LogApplication.CrashReason reason : reasons) {
+                    String message = i18n(reason.messageKey(), reason.arguments().toArray());
+                    LOG.info("Crash cause: " + reason.ruleName() + ": " + message);
                     segments.addAll(FXUtils.parseSegment(message, Controllers::onHyperlinkAction));
                     segments.add(new Text("\n\n"));
                 }
-                if (results.isEmpty()) {
+                if (reasons.isEmpty()) {
                     if (!keywords.isEmpty()) {
                         reasonTextFlow.getChildren().setAll(new Text(i18n("game.crash.reason.stacktrace", String.join(", ", keywords))));
                         LOG.info("Crash reason unknown, but some log keywords have been found: " + String.join(", ", keywords));
@@ -214,36 +131,7 @@ public class GameCrashWindow extends Stage {
                     reasonTextFlow.getChildren().setAll(segments);
                 }
             }
-        }).start();
-    }
-
-    private static final Pattern FABRIC_MOD_ID = Pattern.compile("\\{(?<modid>.*?) @ (?<version>.*?)}");
-
-    private String translateFabricModId(String modName) {
-        switch (modName) {
-            case "fabricloader":
-                return "Fabric";
-            case "fabric":
-                return "Fabric API";
-            case "minecraft":
-                return "Minecraft";
-            default:
-                return modName;
-        }
-    }
-
-    private String parseFabricModId(String modName) {
-        Matcher matcher = FABRIC_MOD_ID.matcher(modName);
-        if (matcher.find()) {
-            String modid = matcher.group("modid");
-            String version = matcher.group("version");
-            if ("[*]".equals(version)) {
-                return i18n("game.crash.reason.mod_resolution_mod_version.any", translateFabricModId(modid));
-            } else {
-                return i18n("game.crash.reason.mod_resolution_mod_version", translateFabricModId(modid), version);
-            }
-        }
-        return translateFabricModId(modName);
+        });
     }
 
     private void showLogWindow() {
@@ -254,37 +142,6 @@ public class GameCrashWindow extends Stage {
             logWindow.logLine(new Log("ClassPath: " + managedProcess.getClasspath(), Log4jLevel.INFO));
         logWindow.logLines(logs);
         logWindow.show();
-    }
-
-    private CompletableFuture<Path> exportGameCrashInfo() {
-        Path logFile = Paths.get("minecraft-exported-crash-info-" + LocalDateTime.now().format(DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH-mm-ss")) + ".zip").toAbsolutePath();
-
-        return CompletableFuture.supplyAsync(() ->
-                        logs.stream().map(Log::getLog).collect(Collectors.joining("\n")))
-                .thenComposeAsync(logs -> {
-                    long processStartTime = managedProcess.getProcess().info()
-                            .startInstant()
-                            .map(Instant::toEpochMilli).orElseGet(() -> {
-                                try {
-                                    return ManagementFactory.getRuntimeMXBean().getStartTime();
-                                } catch (Throwable e) {
-                                    LOG.warning("Failed to get process start time", e);
-                                    return 0L;
-                                }
-                            });
-
-                    return LogExporter.exportLogs(logFile, gameInstance, launchOptions, logs,
-                            new CommandBuilder().addAll(managedProcess.getCommands()).toString(),
-                            path -> {
-                                try {
-                                    FileTime lastModifiedTime = Files.getLastModifiedTime(path);
-                                    return lastModifiedTime.toMillis() >= processStartTime;
-                                } catch (Throwable e) {
-                                    LOG.warning("Failed to read file attributes", e);
-                                    return false;
-                                }
-                            });
-                }).thenApply(ignored -> logFile);
     }
 
     private final class View extends VBox {
@@ -419,7 +276,7 @@ public class GameCrashWindow extends Stage {
                 exportButtonPane.setContent(exportButton);
                 exportButton.setOnAction(e -> {
                     exportButtonPane.showSpinner();
-                    exportGameCrashInfo().whenCompleteAsync((result, exception) -> {
+                    LogApplication.exportGameCrashInfo(managedProcess, gameInstance, launchOptions, logs).whenCompleteAsync((result, exception) -> {
                         exportButtonPane.hideSpinner();
 
                         if (exception == null) {
@@ -439,7 +296,7 @@ public class GameCrashWindow extends Stage {
                             ).ok(null).build();
                             DialogUtils.show(stackPane, dialog);
                         }
-                    }, Schedulers.javafx());
+                    }, FXExecutors.executor());
                 });
 
                 JFXButton logButton = FXUtils.newRaisedButton(i18n("logwindow.title"));

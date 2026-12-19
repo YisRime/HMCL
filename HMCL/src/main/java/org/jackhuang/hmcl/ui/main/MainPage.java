@@ -2,6 +2,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.main;
 
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepositorySnapshot;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXButton;
 import com.jfoenix.controls.JFXPopup;
 import javafx.animation.KeyFrame;
@@ -29,11 +34,10 @@ import javafx.scene.layout.VBox;
 import javafx.scene.text.TextFlow;
 import javafx.util.Duration;
 import org.jackhuang.hmcl.Metadata;
-import org.jackhuang.hmcl.download.DownloadProvider;
 import org.jackhuang.hmcl.game.*;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.DownloadApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -41,29 +45,27 @@ import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
 import org.jackhuang.hmcl.ui.animation.ContainerAnimations;
 import org.jackhuang.hmcl.ui.animation.TransitionPane;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.ui.construct.RipplerContainer;
 import org.jackhuang.hmcl.ui.construct.TwoLineListItem;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.ui.instances.GameListPopupMenu;
 import org.jackhuang.hmcl.ui.instances.Instances;
 import org.jackhuang.hmcl.upgrade.RemoteVersion;
-import org.jackhuang.hmcl.upgrade.UpdateChecker;
-import org.jackhuang.hmcl.upgrade.UpdateHandler;
+import org.jackhuang.hmcl.ui.binding.UpdateBindings;
 import org.jackhuang.hmcl.util.*;
 import org.jackhuang.hmcl.util.i18n.I18n;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
-import org.jackhuang.hmcl.util.platform.SystemInfo;
+import org.jackhuang.hmcl.ui.binding.BindingMapping;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.UnmodifiableView;
 
-import java.io.IOException;
 import java.util.Objects;
 import java.util.concurrent.CancellationException;
 import java.util.function.Consumer;
 
-import static org.jackhuang.hmcl.download.ComponentRemoteVersion.Type.RELEASE;
-import static org.jackhuang.hmcl.setting.SettingsManager.state;
+import static org.jackhuang.hmcl.application.SettingsApplication.state;
 import static org.jackhuang.hmcl.ui.FXUtils.SINE;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
@@ -74,21 +76,20 @@ public final class MainPage extends StackPane implements DecoratorPage {
 
     private final ReadOnlyObjectWrapper<State> state = new ReadOnlyObjectWrapper<>();
 
-    private final ObjectProperty<@Nullable HMCLGameInstance> currentGame = new SimpleObjectProperty<>(this, "currentGame");
+    private final ObjectProperty<@Nullable ManagedGameInstance> currentGame = new SimpleObjectProperty<>(this, "currentGame");
     private final BooleanProperty showUpdate = new SimpleBooleanProperty(this, "showUpdate");
     private final BooleanProperty showUpdateDialog = new SimpleBooleanProperty(this, "showUpdateDialog");
     private final ObjectProperty<RemoteVersion> latestVersion = new SimpleObjectProperty<>(this, "latestVersion");
     /// Mutable storage for visible instances from the selected repository's current snapshot.
-    private final ObservableList<HMCLGameInstance> mutableInstances = FXCollections.observableArrayList();
+    private final ObservableList<ManagedGameInstance> mutableInstances = FXCollections.observableArrayList();
 
     /// Read-only observable view of [#mutableInstances].
-    private final @UnmodifiableView ObservableList<HMCLGameInstance> instances =
+    private final @UnmodifiableView ObservableList<ManagedGameInstance> instances =
             FXCollections.unmodifiableObservableList(mutableInstances);
 
     /// Current snapshot of the repository selected by [GameDirectoryManager].
-    private final ObservableValue<HMCLGameRepositorySnapshot> selectedRepositorySnapshot =
-            BindingMapping.of(GameDirectoryManager.selectedRepositoryProperty())
-                    .flatMap(HMCLGameRepository::snapshotProperty);
+    private final ObservableValue<@Nullable ManagedGameRepositorySnapshot> selectedRepositorySnapshot =
+            GameDirectoryBindings.snapshotProperty();
 
     private TransitionPane announcementPane;
     private final StackPane updatePane;
@@ -136,7 +137,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
             btnHide.setOnAction(e -> {
                 announcementPane.setContent(new StackPane(), ContainerAnimations.FADE);
                 if (Metadata.isDev()) {
-                    state().getShownTips().put(ANNOUNCEMENT, Metadata.VERSION);
+                    state().setShownTip(ANNOUNCEMENT, Metadata.VERSION);
                 }
             });
             btnHide.getStyleClass().add("announcement-close-button");
@@ -202,7 +203,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
         launchPane.getStyleClass().add("launch-pane");
         FXUtils.onChangeAndOperate(selectedRepositorySnapshot, ignored -> mutableInstances.setAll(GameDirectoryManager.getSelectedRepository().getDisplayInstances().toList()));
         FXUtils.onScroll(launchPane, instances, list -> {
-            @Nullable HMCLGameInstance currentGame = getCurrentGame();
+            @Nullable ManagedGameInstance currentGame = getCurrentGame();
             @Nullable GameInstanceID currentId = currentGame != null ? currentGame.getId() : null;
             return Lang.indexWhere(list, instance -> instance.getId().equals(currentId));
         }, instance -> instance.getRepository().setSelectedInstance(instance));
@@ -224,7 +225,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
                     private Tooltip tooltip;
 
                     @Override
-                    public void accept(@Nullable HMCLGameInstance currentGame) {
+                    public void accept(@Nullable ManagedGameInstance currentGame) {
                         if (currentGame == null) {
                             launchLabel.setText(i18n("instance.launch.empty"));
                             currentLabel.setText(null);
@@ -336,37 +337,17 @@ public final class MainPage extends StackPane implements DecoratorPage {
     }
 
     private void launch() {
-        HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
+        ManagedGameRepository repository = GameDirectoryManager.getSelectedRepository();
         Instances.launch(repository.getSelectedInstance());
     }
 
     /// Installs the latest supported release in the currently selected repository, then launches
     /// that instance even if the selected repository or instance changes during installation.
     private void launchNoGame() {
-        HMCLGameRepository repository = GameDirectoryManager.getSelectedRepository();
-        DownloadProvider downloadProvider = DownloadProviders.getDownloadProvider();
+        ManagedGameRepository repository = GameDirectoryManager.getSelectedRepository();
 
-        Task<?> task = downloadProvider.getVersionsAsync(GameComponentType.GAME, null, false)
-                .thenApplyAsync(versions -> versions.stream()
-                        .filter(it -> it.getVersionType() == RELEASE)
-                        .filter(it -> NativePatcher.checkSupportedStatus(it.getGameVersion(), SystemInfo.SYSTEM_PLATFORM, SystemInfo.SYSTEM_VERSION) != NativePatcher.SupportStatus.UNSUPPORTED)
-                        .sorted()
-                        .findFirst()
-                        .orElseThrow(() -> new IOException("No versions found")))
-                .thenComposeAsync(version -> {
-                    HMCLDependencyManager dependency = repository.getDependency();
-
-                    String gameVersion = version.getGameVersion().toString();
-                    GameInstanceID instanceId = new GameInstanceID(gameVersion);
-
-                    try (HMCLGameBuilder builder = dependency.newGameBuilder(instanceId)) {
-                        return builder
-                                .component(GameComponentType.GAME, gameVersion)
-                                .buildAsync()
-                                .thenApplyAsync(ignored -> repository.getInstance(instanceId));
-                    }
-                })
-                .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        Task<?> task = DownloadApplication.installLatestSupportedGame(repository, DownloadApplication.getDownloadSource())
+                .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                     if (exception == null) {
                         repository.setSelectedInstance(result);
                         Instances.launch(result);
@@ -381,11 +362,11 @@ public final class MainPage extends StackPane implements DecoratorPage {
     }
 
     private void onUpgrade() {
-        RemoteVersion target = UpdateChecker.getLatestVersion();
+        RemoteVersion target = UpdateBindings.getLatestVersion();
         if (target == null) {
             return;
         }
-        UpdateHandler.updateFrom(target);
+        UpdateBindings.updateFrom(target);
     }
 
     private void closeUpdateBubble() {
@@ -401,21 +382,21 @@ public final class MainPage extends StackPane implements DecoratorPage {
     /// Returns the instance shown by the launch controls.
     ///
     /// @return the current instance, or `null` when no instance is selected
-    public @Nullable HMCLGameInstance getCurrentGame() {
+    public @Nullable ManagedGameInstance getCurrentGame() {
         return currentGame.get();
     }
 
     /// Returns the property for the instance shown by the launch controls.
     ///
     /// @return the current-instance property
-    public ObjectProperty<@Nullable HMCLGameInstance> currentGameProperty() {
+    public ObjectProperty<@Nullable ManagedGameInstance> currentGameProperty() {
         return currentGame;
     }
 
     /// Sets the instance shown by the launch controls.
     ///
     /// @param currentGame the instance to show, or `null` to show the empty state
-    public void setCurrentGame(@Nullable HMCLGameInstance currentGame) {
+    public void setCurrentGame(@Nullable ManagedGameInstance currentGame) {
         this.currentGame.set(currentGame);
     }
 
@@ -425,7 +406,7 @@ public final class MainPage extends StackPane implements DecoratorPage {
     /// instances. The returned view cannot be mutated.
     ///
     /// @return the observable launch-menu instances
-    public @UnmodifiableView ObservableList<HMCLGameInstance> getInstances() {
+    public @UnmodifiableView ObservableList<ManagedGameInstance> getInstances() {
         return instances;
     }
 

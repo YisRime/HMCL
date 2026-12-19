@@ -3,7 +3,6 @@
 package org.jackhuang.hmcl.ui.main;
 
 import com.jfoenix.controls.JFXButton;
-import javafx.beans.binding.Bindings;
 import javafx.beans.value.ChangeListener;
 import javafx.geometry.Insets;
 import javafx.geometry.Pos;
@@ -15,26 +14,25 @@ import javafx.scene.layout.HBox;
 import javafx.scene.layout.StackPane;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.java.JavaInfo;
-import org.jackhuang.hmcl.java.JavaManager;
+import org.jackhuang.hmcl.application.JavaApplication;
 import org.jackhuang.hmcl.java.JavaRuntime;
-import org.jackhuang.hmcl.setting.DownloadProviders;
-import org.jackhuang.hmcl.setting.SettingsManager;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.SettingsApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
+import org.jackhuang.hmcl.ui.binding.JavaRuntimeBindings;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.construct.Tag;
 import org.jackhuang.hmcl.ui.construct.TwoLineListItem;
 import org.jackhuang.hmcl.ui.wizard.SinglePageWizardProvider;
-import org.jackhuang.hmcl.util.FXThread;
-import org.jackhuang.hmcl.util.Pair;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.FXThread;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.platform.*;
-import org.jackhuang.hmcl.util.tree.ArchiveFileTree;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.*;
@@ -47,20 +45,26 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
  */
 public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
 
+    /// Strong owner of the weak JavaFX listener observing runtime snapshot replacements.
     @SuppressWarnings("FieldCanBeLocal")
-    private final ChangeListener<Collection<JavaRuntime>> listener;
+    private final ChangeListener<JavaApplication.@Nullable Snapshot> listener;
 
     private final Runnable onInstallJava;
+
+    /// UI-thread view of whether any disabled executable can be managed.
+    private final FXStateBinding<Boolean> disabledJavaEmpty =
+            new FXStateBinding<>(SettingsApplication.userSettings().disabledJavaState().map(Set::isEmpty));
 
     public JavaManagementPage() {
         var listView = getListView();
         listView.setPadding(Insets.EMPTY);
-        this.listener = FXUtils.onWeakChangeAndOperate(JavaManager.getAllJavaProperty(), this::loadJava);
+        this.listener = FXUtils.onWeakChangeAndOperate(JavaRuntimeBindings.snapshotProperty(),
+                snapshot -> loadJava(snapshot == null ? null : snapshot.sorted()));
 
         if (SystemInfo.SYSTEM_PLATFORM.equals(NativePlatform.LINUX_LOONGARCH64_OW)) {
             onInstallJava = () -> FXUtils.openLink("https://www.loongnix.cn/zh/api/java/");
         } else {
-            onInstallJava = JavaDownloadDialog.showDialogAction(DownloadProviders.getDownloadProvider());
+            onInstallJava = JavaDownloadDialog.showDialogAction();
         }
 
         FXUtils.applyDragListener(this, it -> {
@@ -90,7 +94,7 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
             if (isLoading()) return;
 
             setLoading(true);
-            JavaManager.refresh(() -> setLoading(false));
+            JavaApplication.getRefreshTask().whenCompleteAsync(FXExecutors.executor(), (ignored, failure) -> setLoading(false)).start();
         });
         refreshButton.disableProperty().bind(loadingProperty());
         res.add(refreshButton);
@@ -99,14 +103,14 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
             res.add(createToolbarButton(i18n("java.download"), SVG.DOWNLOAD, onInstallJava));
         }
         JFXButton addJava = createToolbarButton(i18n("java.add"), SVG.ADD, this::onAddJava);
-        addJava.setDisable(SettingsManager.isUserSettingsReadOnly());
+        addJava.setDisable(SettingsApplication.isUserSettingsReadOnly());
         res.add(addJava);
 
         JFXButton disableJava = createToolbarButton(i18n("java.disabled.management"), SVG.FORMAT_LIST_BULLETED, this::onShowRestoreJavaPage);
-        if (SettingsManager.isUserSettingsReadOnly()) {
+        if (SettingsApplication.isUserSettingsReadOnly()) {
             disableJava.setDisable(true);
         } else {
-            disableJava.disableProperty().bind(Bindings.isEmpty(SettingsManager.userSettings().getDisabledJava()));
+            disableJava.disableProperty().bind(disabledJavaEmpty);
         }
         res.add(disableJava);
 
@@ -125,7 +129,7 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
         chooser.setTitle(i18n("settings.game.java_directory.choose"));
         Path file = Controllers.showOpenDialog(chooser);
         if (file != null) {
-            JavaManager.getAddJavaTask(file).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+            JavaApplication.getAddJavaTask(file).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
                 if (exception != null) {
                     LOG.warning("Failed to add java", exception);
                     Controllers.dialog(i18n("java.add.failed"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
@@ -135,14 +139,14 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
     }
 
     void onShowRestoreJavaPage() {
-        if (SettingsManager.isUserSettingsReadOnly()) {
+        if (SettingsApplication.isUserSettingsReadOnly()) {
             return;
         }
-        Controllers.navigateForward(new JavaRestorePage(SettingsManager.userSettings().getDisabledJava()));
+        Controllers.navigateForward(new JavaRestorePage());
     }
 
     private void onAddJavaBinary(Path file) {
-        JavaManager.getAddJavaTask(file).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+        JavaApplication.getAddJavaTask(file).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
             if (exception != null) {
                 LOG.warning("Failed to add java", exception);
                 Controllers.dialog(i18n("java.add.failed"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
@@ -151,12 +155,7 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
     }
 
     private void onAddJavaHome(Path file) {
-        Task.composeAsync(() -> {
-            Path releaseFile = file.resolve("release");
-            if (Files.notExists(releaseFile))
-                throw new IOException("Missing release file " + releaseFile);
-            return JavaManager.getAddJavaTask(file.resolve("bin").resolve(SystemInfo.CURRENT_OS.getJavaExecutable()));
-        }).whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+        JavaApplication.getAddJavaHomeTask(file).whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
             if (exception != null) {
                 LOG.warning("Failed to add java", exception);
                 Controllers.dialog(i18n("java.add.failed"), i18n("message.error"), MessageDialogPane.MessageType.ERROR);
@@ -165,19 +164,11 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
     }
 
     private void onInstallArchive(Path file) {
-        Task.supplyAsync(() -> {
-            try (ArchiveFileTree<?, ?> tree = ArchiveFileTree.open(file)) {
-                JavaInfo info = JavaInfo.fromArchive(tree);
-
-                if (!JavaManager.isCompatible(info.getPlatform()))
-                    throw new UnsupportedPlatformException(info.getPlatform().toString());
-
-                return Pair.pair(tree.getRoot().getSubDirs().keySet().iterator().next(), info);
-            }
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        Task.supplyAsync(() -> JavaApplication.inspectJavaArchive(file))
+                .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (exception == null) {
                 Controllers.getDecorator().startWizard(new SinglePageWizardProvider(controller ->
-                        new JavaInstallPage(controller::onFinish, result.getValue(), null, null, result.getKey(), file)));
+                        new JavaInstallPage(controller::onFinish, result.info(), null, null, result.rootName(), file)));
             } else {
                 if (exception instanceof UnsupportedPlatformException) {
                     Controllers.dialog(i18n("java.install.failed.unsupported_platform"), null, MessageDialogPane.MessageType.WARNING);
@@ -188,8 +179,9 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
         }).start();
     }
 
+    /// Replaces displayed runtimes on FX, including refreshed metadata for an unchanged executable path.
     @FXThread
-    private void loadJava(Collection<JavaRuntime> javaRuntimes) {
+    private void loadJava(@Nullable Collection<JavaRuntime> javaRuntimes) {
         if (javaRuntimes == null) {
             this.setLoading(true);
             return;
@@ -290,7 +282,7 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
                     removeIconPane.getChildren().setAll(removeIcon.createIcon(24));
                     removeTooltip.setText(item.isManaged() ? i18n("java.uninstall") : i18n("java.disable"));
                 }
-                removeButton.setDisable(!item.isManaged() && SettingsManager.isUserSettingsReadOnly());
+                removeButton.setDisable(!item.isManaged() && SettingsApplication.isUserSettingsReadOnly());
             }
         }
 
@@ -315,11 +307,11 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
                 Controllers.confirm(
                         i18n("java.uninstall.confirm"),
                         i18n("message.warning"),
-                        () -> Controllers.taskDialog(JavaManager.getUninstallJavaTask(java), i18n("java.uninstall"), TaskCancellationAction.NORMAL),
+                        () -> Controllers.taskDialog(JavaApplication.getUninstallJavaTask(java), i18n("java.uninstall"), TaskCancellationAction.NORMAL),
                         null
                 );
             } else {
-                if (SettingsManager.isUserSettingsReadOnly()) {
+                if (SettingsApplication.isUserSettingsReadOnly()) {
                     return;
                 }
                 Controllers.confirm(
@@ -327,10 +319,10 @@ public final class JavaManagementPage extends ListPaneBase<JavaRuntime> {
                         i18n("message.warning"),
                         () -> {
                             String path = java.getBinary().toString();
-                            SettingsManager.userSettings().getUserJava().remove(path);
-                            SettingsManager.userSettings().getDisabledJava().add(path);
+                            SettingsApplication.userSettings().removeUserJava(path);
+                            SettingsApplication.userSettings().addDisabledJava(path);
                             try {
-                                JavaManager.removeJava(java);
+                                JavaApplication.removeJava(java);
                             } catch (InterruptedException ignored) {
                             }
                         },

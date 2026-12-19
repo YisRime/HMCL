@@ -61,6 +61,11 @@ public final class CurseForgeRemoteAddonRepository implements RemoteAddonReposit
     }
 
     @Override
+    public String getSourceId() {
+        return "curseforge";
+    }
+
+    @Override
     public String getApiBaseUrl() {
         return PREFIX;
     }

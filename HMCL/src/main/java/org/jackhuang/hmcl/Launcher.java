@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl;
 
+import org.jackhuang.hmcl.application.ApplicationLifecycle;
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.sun.jna.Pointer;
 import com.sun.jna.WString;
 import javafx.animation.KeyFrame;
@@ -9,7 +11,6 @@ import javafx.animation.KeyValue;
 import javafx.animation.Timeline;
 import javafx.application.Application;
 import javafx.application.Platform;
-import javafx.beans.binding.Bindings;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.geometry.Rectangle2D;
 import javafx.scene.control.Alert;
@@ -24,10 +25,14 @@ import org.jackhuang.hmcl.setting.*;
 import org.jackhuang.hmcl.task.AsyncTaskExecutor;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.ui.Controllers;
+import org.jackhuang.hmcl.ui.CrashReporter;
+import org.jackhuang.hmcl.ui.binding.UpdateBindings;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.animation.AnimationUtils;
-import org.jackhuang.hmcl.upgrade.UpdateChecker;
-import org.jackhuang.hmcl.upgrade.UpdateHandler;
+import org.jackhuang.hmcl.upgrade.UpdateChannel;
+import org.jackhuang.hmcl.application.UpdateApplication;
+import org.jackhuang.hmcl.upgrade.DefaultUpdateApplication;
+import org.jackhuang.hmcl.ui.upgrade.UpdatePromptController;
 import org.jackhuang.hmcl.util.*;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jackhuang.hmcl.util.io.JarUtils;
@@ -81,10 +86,43 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 /// The main JavaFX application entry point.
 public final class Launcher extends Application {
+    private static final UpdateApplication UPDATE_APPLICATION =
+            new DefaultUpdateApplication(Launcher::savePendingChangesBeforeUpdate);
+
+    /// Flushes settings and queued file writes before the update helper replaces this process.
+    private static void savePendingChangesBeforeUpdate() {
+        SettingsManager.savePendingChanges();
+        try {
+            FileSaver.waitForAllSaves();
+        } catch (InterruptedException ignored) {
+            // Preserve the existing update handoff behavior when waiting is interrupted.
+        }
+    }
+
+    /// Shared process-wide HTTP cookie handler used by launcher network tasks.
     public static final CookieManager COOKIE_MANAGER = new CookieManager();
 
     @Override
     public void start(Stage primaryStage) {
+        Controllers.setLifecycle(new ApplicationLifecycle() {
+            /// Closes the main window and shuts down the JavaFX platform.
+            @Override
+            public void stopApplication() {
+                Launcher.stopApplication();
+            }
+
+            /// Closes the main window without stopping the JavaFX platform.
+            @Override
+            public void stopWithoutPlatform() {
+                Launcher.stopWithoutPlatform();
+            }
+
+            /// Flushes pending state and exits the process with the supplied status.
+            @Override
+            public void exit(int exitCode) {
+                EntryPoint.exit(exitCode);
+            }
+        });
         Thread.currentThread().setUncaughtExceptionHandler(CRASH_REPORTER);
 
         CookieHandler.setDefault(COOKIE_MANAGER);
@@ -137,9 +175,10 @@ public final class Launcher extends Application {
                 // When launcher visibility is set to "hide and reopen" without Platform.implicitExit = false,
                 // Stage.show() cannot work again because JavaFX Toolkit have already shut down.
                 Platform.setImplicitExit(false);
+                UpdateBindings.initialize(UPDATE_APPLICATION);
                 Controllers.initialize(primaryStage);
 
-                UpdateChecker.init();
+                UPDATE_APPLICATION.requestCheckUpdate(UpdateChannel.getChannel(), SettingsManager.settings().acceptPreviewUpdateProperty().get());
 
                 primaryStage.show();
             });
@@ -152,20 +191,21 @@ public final class Launcher extends Application {
     private static void initializeSettingsRuntime() {
         DownloadProviders.init();
         ProxyManager.init();
+        Accounts.OAUTH_CALLBACK.setPageRenderer(new org.jackhuang.hmcl.ui.account.ThemeOAuthPageRenderer());
         Accounts.init();
         GameDirectoryManager.init();
         AuthlibInjectorServers.init();
         AnimationUtils.init();
 
         CacheRepository.setInstance(HMCLCacheRepository.REPOSITORY);
-        HMCLCacheRepository.REPOSITORY.directoryProperty().bind(Bindings.createStringBinding(() -> {
+        Runnable refreshCacheDirectory = () -> {
             String commonDirectory = settings().getResolvedCommonDirectory();
-            if (commonDirectory != null && FileUtils.canCreateDirectory(commonDirectory)) {
-                return commonDirectory;
-            } else {
-                return LauncherSettings.getDefaultCommonDirectory();
-            }
-        }, settings().commonDirectoryProperty(), settings().commonDirectoryTypeProperty()));
+            HMCLCacheRepository.REPOSITORY.setDirectory(FileUtils.canCreateDirectory(commonDirectory)
+                    ? commonDirectory : LauncherSettings.getDefaultCommonDirectory());
+        };
+        settings().commonDirectoryProperty().onChange(refreshCacheDirectory);
+        settings().commonDirectoryTypeProperty().onChange(refreshCacheDirectory);
+        refreshCacheDirectory.run();
     }
 
     private static void appendScreen(StringBuilder builder, Screen screen) {
@@ -276,17 +316,29 @@ public final class Launcher extends Application {
         LOG.shutdown();
     }
 
+    /// Detects when the packaged launcher entry point was invoked from an embedding application.
+    private static boolean isNestedApplication() {
+        StackTraceElement[] stacktrace = Thread.currentThread().getStackTrace();
+        for (int i = 0; i < stacktrace.length; i++) {
+            StackTraceElement element = stacktrace[i];
+            if (Main.class.getName().equals(element.getClassName()) && "main".equals(element.getMethodName())) {
+                return i + 1 != stacktrace.length;
+            }
+        }
+        return false;
+    }
+
     /// Processes update arguments or initializes and starts the JavaFX application.
     ///
     /// @param args the launcher command-line arguments
     public static void main(String[] args) {
-        if (UpdateHandler.processArguments(args)) {
+        if (UpdatePromptController.processArguments(args, isNestedApplication(), UPDATE_APPLICATION)) {
             LOG.shutdown();
             return;
         }
 
         Thread.setDefaultUncaughtExceptionHandler(CRASH_REPORTER);
-        AsyncTaskExecutor.setUncaughtExceptionHandler(new CrashReporter(false));
+        AsyncTaskExecutor.setUncaughtExceptionHandler(new CrashReporter(false, SettingsManager::shutdown));
 
         try {
             LOG.info("*** " + Metadata.TITLE + " ***");
@@ -774,5 +826,6 @@ public final class Launcher extends Application {
         return null;
     }
 
-    public static final CrashReporter CRASH_REPORTER = new CrashReporter(true);
+    /// Handles startup failures on the JavaFX thread and displays the crash window.
+    public static final CrashReporter CRASH_REPORTER = new CrashReporter(true, SettingsManager::shutdown);
 }

@@ -2,6 +2,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.main;
 
+import org.jackhuang.hmcl.application.ThemeApplication;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import com.jfoenix.controls.*;
 import com.jfoenix.effects.JFXDepthManager;
 import javafx.application.Platform;
@@ -25,10 +27,15 @@ import javafx.stage.FileChooser;
 import org.glavo.monetfx.Brightness;
 import org.glavo.monetfx.ColorStyle;
 import org.glavo.uuid.UUIDs;
+import org.jackhuang.hmcl.application.AccountApplication;
 import org.jackhuang.hmcl.setting.*;
 import org.jackhuang.hmcl.theme.*;
 import org.jackhuang.hmcl.ui.Controllers;
+import org.jackhuang.hmcl.ui.theme.ThemeColorValues;
+import org.jackhuang.hmcl.ui.theme.Themes;
+import org.jackhuang.hmcl.ui.binding.LauncherSettingValues;
 import org.jackhuang.hmcl.ui.FXUtils;
+import org.jackhuang.hmcl.ui.FontManager;
 import org.jackhuang.hmcl.ui.SVG;
 import org.jackhuang.hmcl.ui.ScrollUtils;
 import org.jackhuang.hmcl.ui.construct.*;
@@ -36,7 +43,7 @@ import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
 import org.jackhuang.hmcl.util.Holder;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
-import org.jackhuang.hmcl.util.javafx.SafeStringConverter;
+import org.jackhuang.hmcl.ui.binding.SafeStringConverter;
 import org.jackhuang.hmcl.util.platform.OperatingSystem;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jetbrains.annotations.NotNullByDefault;
@@ -54,8 +61,8 @@ import java.util.Objects;
 import java.util.Optional;
 import java.util.function.Supplier;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.settings;
-import static org.jackhuang.hmcl.setting.SettingsManager.userSettings;
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
+import static org.jackhuang.hmcl.application.SettingsApplication.userSettings;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
@@ -241,7 +248,7 @@ public class PersonalizationPage extends StackPane {
     private static String getSelectedThemeTitle() {
         ThemeReference reference = settings().getSelectedThemeOrDefault();
         try {
-            @Nullable ThemePackManager.InstalledThemePack themePack = ThemePackManager.findInstalled(reference);
+            @Nullable InstalledThemePack themePack = ThemeApplication.findInstalled(reference);
             if (themePack != null) {
                 @Nullable Theme theme = themePack.manifest().findTheme(reference.themeId());
                 if (theme != null) {
@@ -317,7 +324,7 @@ public class PersonalizationPage extends StackPane {
 
         String accountName = null;
         {
-            var currentAccount = Accounts.getSelectedAccount();
+            var currentAccount = AccountApplication.getSelectedAccount();
             if (currentAccount != null) accountName = currentAccount.getProfileName();
         }
         if (StringUtils.isBlank(accountName)) accountName = System.getProperty("user.name").trim();
@@ -329,8 +336,8 @@ public class PersonalizationPage extends StackPane {
                 .setPromptText(defaultPackName);
         PromptDialogPane.Builder.StringQuestion versionQuestion = new PromptDialogPane.Builder.StringQuestion(
                 i18n("theme_pack.export.version"),
-                ThemePackManager.CURRENT_THEME_PACK_VERSION)
-                .setPromptText(ThemePackManager.CURRENT_THEME_PACK_VERSION);
+                ThemeApplication.CURRENT_THEME_PACK_VERSION)
+                .setPromptText(ThemeApplication.CURRENT_THEME_PACK_VERSION);
         PromptDialogPane.Builder.StringQuestion authorNameQuestion = new PromptDialogPane.Builder.StringQuestion(
                 i18n("theme_pack.export.author"),
                 defaultAuthorName)
@@ -342,7 +349,7 @@ public class PersonalizationPage extends StackPane {
                 .addQuestion(authorNameQuestion)).thenAccept(questions -> exportCurrentThemePack(
                 defaultPackId,
                 StringUtils.isBlank(versionQuestion.getValue())
-                        ? ThemePackManager.CURRENT_THEME_PACK_VERSION
+                        ? ThemeApplication.CURRENT_THEME_PACK_VERSION
                         : versionQuestion.getValue().trim(),
                 StringUtils.isBlank(packNameQuestion.getValue()) ? defaultPackName : packNameQuestion.getValue().trim(),
                 StringUtils.isBlank(authorNameQuestion.getValue()) ? defaultAuthorName : authorNameQuestion.getValue().trim()));
@@ -370,12 +377,14 @@ public class PersonalizationPage extends StackPane {
             output = output.resolveSibling(fileName + ThemePackExporter.FILE_EXTENSION);
         }
         try {
-            ThemePackManager.exportCurrent(
+            SettingsApplication.exportThemePack(
                     output,
                     packId,
                     version,
                     packName,
-                    authorName);
+                    authorName,
+                    Themes.currentResolveContext(),
+                    Themes.getSystemThemeColor());
             Controllers.dialog(
                     i18n("theme_pack.export.success", output),
                     i18n("message.success"),
@@ -430,8 +439,8 @@ public class PersonalizationPage extends StackPane {
                     settings().themeBrightnessModeProperty(),
                     () -> {
                         try {
-                            @Nullable Brightness brightness = ThemePackManager.resolveCurrentThemeBrightness(
-                                    ThemePackManager.currentResolveContext());
+                            @Nullable Brightness brightness = ThemeApplication.resolveCurrentThemeBrightness(
+                                    Themes.currentResolveContext());
                             return brightness == null
                                     ? "auto"
                                     : brightness == Brightness.DARK ? "dark" : "light";
@@ -449,7 +458,7 @@ public class PersonalizationPage extends StackPane {
             themeColorSublist.setHasSubtitle(true);
             Supplier<@Nullable ThemeColorSource> effectiveThemeColorSource = () -> {
                 try {
-                    return ThemePackManager.resolveCurrentThemeColorSource(ThemePackManager.currentResolveContext());
+                    return ThemeApplication.resolveCurrentThemeColorSource(Themes.currentResolveContext());
                 } catch (IOException | RuntimeException e) {
                     return null;
                 }
@@ -466,7 +475,7 @@ public class PersonalizationPage extends StackPane {
             };
 
             ColorPicker picker = new JFXColorPicker();
-            picker.getCustomColors().setAll(ThemeColor.STANDARD_COLORS.stream().map(ThemeColor::color).toList());
+            picker.getCustomColors().setAll(ThemeColor.STANDARD_COLORS.stream().map(ThemeColorValues::toColor).toList());
             Platform.runLater(() -> JFXDepthManager.setDepth(picker, 0));
 
             var defaultColorChoice = new RadioChoiceList.Choice<ThemeColorType>(
@@ -523,7 +532,7 @@ public class PersonalizationPage extends StackPane {
                         }
                     }
                     themeColorChoiceList.selectedValueProperty().set(type);
-                    picker.setValue(color.color());
+                    picker.setValue(ThemeColorValues.toColor(color));
                     updateThemeAppearanceOverrideButton(themeColorOverrideButton, !overridden);
                 } finally {
                     updatingThemeColor.value = false;
@@ -540,7 +549,7 @@ public class PersonalizationPage extends StackPane {
                     if (type == ThemeColorType.CUSTOM) {
                         @Nullable Color color = picker.getValue();
                         settings().customThemeColorProperty().set(
-                                color != null ? ThemeColor.of(color) : ThemeColor.DEFAULT);
+                                color != null ? ThemeColorValues.fromColor(color) : ThemeColor.DEFAULT);
                     }
                     settings().getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_COLOR);
                     updateThemeAppearanceOverrideButton(themeColorOverrideButton, false);
@@ -556,7 +565,7 @@ public class PersonalizationPage extends StackPane {
                 try {
                     settings().themeColorTypeProperty().set(ThemeColorType.CUSTOM);
                     settings().customThemeColorProperty().set(
-                            newValue != null ? ThemeColor.of(newValue) : ThemeColor.DEFAULT);
+                            newValue != null ? ThemeColorValues.fromColor(newValue) : ThemeColor.DEFAULT);
                     settings().getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_COLOR);
                     themeColorChoiceList.selectedValueProperty().set(ThemeColorType.CUSTOM);
                     updateThemeAppearanceOverrideButton(themeColorOverrideButton, false);
@@ -578,7 +587,7 @@ public class PersonalizationPage extends StackPane {
                         if (type == ThemeColorType.CUSTOM) {
                             @Nullable Color color = picker.getValue();
                             settings().customThemeColorProperty().set(
-                                    color != null ? ThemeColor.of(color) : ThemeColor.DEFAULT);
+                                    color != null ? ThemeColorValues.fromColor(color) : ThemeColor.DEFAULT);
                         }
                         settings().getThemeAppearanceOverrides().add(LauncherSettings.THEME_APPEARANCE_COLOR);
                     } else {
@@ -628,7 +637,7 @@ public class PersonalizationPage extends StackPane {
                     () -> {
                         try {
                             return Objects.requireNonNullElse(
-                                    ThemePackManager.resolveCurrentThemeColorStyle(ThemePackManager.currentResolveContext()),
+                                    ThemeApplication.resolveCurrentThemeColorStyle(Themes.currentResolveContext()),
                                     ColorStyle.FIDELITY);
                         } catch (IOException | RuntimeException e) {
                             return ColorStyle.FIDELITY;
@@ -699,13 +708,13 @@ public class PersonalizationPage extends StackPane {
 
                     boolean overridden = settings().getThemeAppearanceOverrides().contains(
                             LauncherSettings.THEME_APPEARANCE_BACKGROUND);
-                    ThemePackManager.ResolvedBackground background;
+                    ResolvedBackground background;
                     try {
                         background = overridden
-                                ? ThemePackManager.resolveCustomBackground()
-                                : ThemePackManager.resolveCurrentBackground(ThemePackManager.currentResolveContext());
+                                ? ThemeApplication.resolveCustomBackground()
+                                : ThemeApplication.resolveCurrentBackground(Themes.currentResolveContext());
                     } catch (IOException | RuntimeException e) {
-                        background = new ThemePackManager.ResolvedBackground(
+                        background = new ResolvedBackground(
                                 BackgroundType.DEFAULT,
                                 null,
                                 null,
@@ -735,7 +744,7 @@ public class PersonalizationPage extends StackPane {
                         case NETWORK -> networkBackgroundOption.setText(Objects.toString(
                                 background.networkImageUrl(),
                                 ""));
-                        case PAINT -> paintBackgroundOption.setPaint(background.paint());
+                        case PAINT -> paintBackgroundOption.setPaint(LauncherSettingValues.paint(background.paint(), null));
                         case DEFAULT, THEME_COLOR -> {
                         }
                     }
@@ -929,8 +938,8 @@ public class PersonalizationPage extends StackPane {
                         }
 
                         try {
-                            ThemePackManager.ResolvedBackground background =
-                                    ThemePackManager.resolveCurrentBackground(ThemePackManager.currentResolveContext());
+                            ResolvedBackground background =
+                                    ThemeApplication.resolveCurrentBackground(Themes.currentResolveContext());
                             return switch (background.type()) {
                                 case DEFAULT -> i18n("message.default");
                                 case BUILTIN -> Objects.requireNonNullElse(
@@ -947,7 +956,7 @@ public class PersonalizationPage extends StackPane {
                                 case NETWORK ->
                                         Objects.toString(background.networkImageUrl(), i18n("launcher.background.network"));
                                 case PAINT -> background.paint() != null
-                                        ? background.paint().toString()
+                                        ? background.paint()
                                         : i18n("launcher.background.paint");
                                 case THEME_COLOR -> i18n("launcher.background.theme_color");
                             };
@@ -969,8 +978,8 @@ public class PersonalizationPage extends StackPane {
                 opacityPane.setTitle(i18n("settings.launcher.background.settings.opacity"));
                 Supplier<Double> effectiveBackgroundOpacity = () -> {
                     try {
-                        return ThemePackManager.resolveCurrentBackground(
-                                ThemePackManager.currentResolveContext()).opacity();
+                        return ThemeApplication.resolveCurrentBackground(
+                                Themes.currentResolveContext()).opacity();
                     } catch (IOException | RuntimeException e) {
                         return 1.0;
                     }
@@ -1082,8 +1091,8 @@ public class PersonalizationPage extends StackPane {
                     } else {
                         try {
                             transparent = Objects.requireNonNullElse(
-                                    ThemePackManager.resolveCurrentTitleBarTransparent(
-                                            ThemePackManager.currentResolveContext()),
+                                    ThemeApplication.resolveCurrentTitleBarTransparent(
+                                            Themes.currentResolveContext()),
                                     false);
                         } catch (IOException | RuntimeException e) {
                             transparent = false;
@@ -1136,8 +1145,8 @@ public class PersonalizationPage extends StackPane {
                 () -> {
                     try {
                         return Objects.requireNonNullElse(
-                                ThemePackManager.resolveCurrentWindowTransparent(
-                                        ThemePackManager.currentResolveContext()),
+                                ThemeApplication.resolveCurrentWindowTransparent(
+                                        Themes.currentResolveContext()),
                                 false);
                     } catch (IOException | RuntimeException e) {
                         return false;
@@ -1267,7 +1276,7 @@ public class PersonalizationPage extends StackPane {
                         Optional.of(FontSmoothingType.GRAY)
                 );
 
-                @Nullable String fontAntiAliasing = SettingsManager.userSettings().fontAntiAliasingProperty().get();
+                @Nullable String fontAntiAliasing = SettingsApplication.userSettings().getFontAntiAliasing();
                 if ("lcd".equalsIgnoreCase(fontAntiAliasing)) {
                     fontAntiAliasingPane.setValue(Optional.of(FontSmoothingType.LCD));
                 } else if ("gray".equalsIgnoreCase(fontAntiAliasing)) {
@@ -1275,15 +1284,15 @@ public class PersonalizationPage extends StackPane {
                 } else {
                     fontAntiAliasingPane.setValue(Optional.empty());
                 }
-                fontAntiAliasingPane.setDisable(SettingsManager.isUserSettingsReadOnly());
+                fontAntiAliasingPane.setDisable(SettingsApplication.isUserSettingsReadOnly());
 
                 FXUtils.onChange(fontAntiAliasingPane.valueProperty(), value ->
                 {
-                    if (SettingsManager.isUserSettingsReadOnly()) {
+                    if (SettingsApplication.isUserSettingsReadOnly()) {
                         return;
                     }
                     UserSettings userSettings = userSettings();
-                    userSettings.fontAntiAliasingProperty().set(value.map(it -> it.name().toLowerCase(Locale.ROOT))
+                    userSettings.setFontAntiAliasing(value.map(it -> it.name().toLowerCase(Locale.ROOT))
                             .orElse(null));
                 });
 

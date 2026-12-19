@@ -17,7 +17,7 @@ import javafx.scene.control.ListView;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
 import javafx.stage.WindowEvent;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.construct.ImageContainer;
 import org.jackhuang.hmcl.ui.construct.RipplerContainer;
@@ -57,7 +57,7 @@ public final class GameListPopupMenu extends StackPane {
     /// @param instances   the instances to copy into the popup, in display order
     public static void show(Node owner, JFXPopup.PopupVPosition vAlign, JFXPopup.PopupHPosition hAlign,
                             double initOffsetX, double initOffsetY,
-                            List<HMCLGameInstance> instances) {
+                            List<ManagedGameInstance> instances) {
         if (!hideShowing(owner)) {
             showAndGetPopup(owner, vAlign, hAlign, initOffsetX, initOffsetY, instances);
         }
@@ -74,7 +74,7 @@ public final class GameListPopupMenu extends StackPane {
     /// @return the shown popup
     public static JFXPopup showAndGetPopup(Node owner, JFXPopup.PopupVPosition vAlign, JFXPopup.PopupHPosition hAlign,
                                            double initOffsetX, double initOffsetY,
-                                           List<HMCLGameInstance> instances) {
+                                           List<ManagedGameInstance> instances) {
         GameListPopupMenu menu = new GameListPopupMenu();
         menu.getItems().setAll(instances.stream()
                 .map(GameItem::new)

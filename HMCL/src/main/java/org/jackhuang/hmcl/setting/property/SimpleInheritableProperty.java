@@ -4,13 +4,13 @@ package org.jackhuang.hmcl.setting.property;
 
 import org.jackhuang.hmcl.setting.GameSettings;
 import org.jetbrains.annotations.NotNullByDefault;
-import org.jetbrains.annotations.UnknownNullability;
+import org.jetbrains.annotations.Nullable;
 
 /// Stores a direct setting value that can be inherited by removing its name from `overrideProperties`.
 ///
 /// @author Glavo
 @NotNullByDefault
-public final class SimpleInheritableProperty<T extends @UnknownNullability Object>
+public final class SimpleInheritableProperty<T extends @Nullable Object>
         extends SimpleSettingProperty<T>
         implements InheritableProperty<T> {
 

@@ -3,9 +3,6 @@
 package org.jackhuang.hmcl.terracotta;
 
 import com.google.gson.JsonObject;
-import javafx.application.Platform;
-import javafx.beans.property.ReadOnlyObjectProperty;
-import javafx.beans.property.ReadOnlyObjectWrapper;
 import org.glavo.url.WebURL;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.setting.Accounts;
@@ -14,9 +11,6 @@ import org.jackhuang.hmcl.task.GetTask;
 import org.jackhuang.hmcl.task.Schedulers;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.terracotta.provider.AbstractTerracottaProvider;
-import org.jackhuang.hmcl.ui.FXUtils;
-import org.jackhuang.hmcl.util.FXThread;
-import org.jackhuang.hmcl.util.InvocationDispatcher;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.Pair;
 import org.jackhuang.hmcl.util.gson.JsonUtils;
@@ -26,6 +20,8 @@ import org.jackhuang.hmcl.util.io.NetworkUtils;
 import org.jackhuang.hmcl.util.platform.ManagedProcess;
 import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jackhuang.hmcl.util.platform.SystemUtils;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.Nullable;
 
 import java.io.IOException;
@@ -36,7 +32,7 @@ import java.util.List;
 import java.util.concurrent.CancellationException;
 import java.util.concurrent.ThreadLocalRandom;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicReference;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.locks.LockSupport;
 
 import static org.jackhuang.hmcl.util.Pair.pair;
@@ -47,9 +43,8 @@ public final class TerracottaManager {
     private TerracottaManager() {
     }
 
-    private static final AtomicReference<TerracottaState> STATE_V = new AtomicReference<>(TerracottaState.Bootstrap.INSTANCE);
-    private static final ReadOnlyObjectWrapper<TerracottaState> STATE = new ReadOnlyObjectWrapper<>(STATE_V.getPlain());
-    private static final InvocationDispatcher<TerracottaState> STATE_D = InvocationDispatcher.runOn(Platform::runLater, STATE::set);
+    private static final MutableState<TerracottaState> STATE = new MutableState<>(
+            TerracottaState.Bootstrap.INSTANCE, (previous, current) -> previous == current);
 
     static {
         Schedulers.io().execute(() -> {
@@ -69,13 +64,12 @@ public final class TerracottaManager {
         });
     }
 
-    public static ReadOnlyObjectProperty<TerracottaState> stateProperty() {
-        return STATE.getReadOnlyProperty();
+    public static State<TerracottaState> stateState() {
+        return STATE.view();
     }
 
     private static final Thread DAEMON = Lang.thread(TerracottaManager::runBackground, "Terracotta Background Daemon", true);
 
-    @FXThread // Written in FXThread, read-only on background daemon
     private static volatile boolean daemonRunning = false;
 
     private static void runBackground() {
@@ -92,7 +86,7 @@ public final class TerracottaManager {
                 } while (!daemonRunning && System.currentTimeMillis() < deadline - 100);
             }
 
-            if (!(STATE_V.get() instanceof TerracottaState.PortSpecific state)) {
+            if (!(STATE.get() instanceof TerracottaState.PortSpecific state)) {
                 continue;
             }
             int port = state.port;
@@ -117,10 +111,7 @@ public final class TerracottaManager {
         }
     }
 
-    @FXThread
     public static void switchDaemon(boolean active) {
-        FXUtils.checkFxUserThread();
-
         boolean dr = daemonRunning;
         if (dr != active) {
             daemonRunning = active;
@@ -145,11 +136,8 @@ public final class TerracottaManager {
     /// Starts a bundle download if preparation can begin.
     ///
     /// @return the new preparation state, or `null` if the download was not started
-    @FXThread
     public static TerracottaState.@Nullable Preparing download() {
-        FXUtils.checkFxUserThread();
-
-        TerracottaState state = STATE_V.get();
+        TerracottaState state = STATE.get();
         if (!(state instanceof TerracottaState.Uninitialized || state instanceof TerracottaState.Fatal && ((TerracottaState.Fatal) state).isRecoverable())
         ) {
             return null;
@@ -180,7 +168,7 @@ public final class TerracottaManager {
                     } else {
                         compareAndSet(preparing, new TerracottaState.Fatal(TerracottaState.Fatal.Type.INSTALL));
                     }
-                }).executor(preparing.downloadListener()).start();
+                }).executor(preparing.progressListener()).start();
 
         return preparing;
     }
@@ -189,14 +177,12 @@ public final class TerracottaManager {
     ///
     /// @return the newly published preparation state, or `null` if an existing state was
     ///         reused or installation was not started
-    @FXThread
     public static TerracottaState.@Nullable Preparing install(Path bundle) {
-        FXUtils.checkFxUserThread();
         if (isInvalidBundle(bundle)) {
             return null;
         }
 
-        TerracottaState state = STATE_V.get();
+        TerracottaState state = STATE.get();
         TerracottaState.Preparing preparing;
         if (state instanceof TerracottaState.Preparing previousPreparing && previousPreparing.requestInstallFence()) {
             preparing = previousPreparing;
@@ -223,30 +209,28 @@ public final class TerracottaManager {
         return state != preparing ? preparing : null;
     }
 
-    @FXThread
-    public static TerracottaState recover() {
-        FXUtils.checkFxUserThread();
+    /// Creates an asynchronous recovery operation; provider status checks run on the I/O executor.
+    public static Task<@Nullable TerracottaState> recover() {
+        return Task.supplyAsync(Schedulers.io(), () -> {
+            TerracottaState state = STATE.get();
+            if (!(state instanceof TerracottaState.Fatal fatal && fatal.isRecoverable())) {
+                return null;
+            }
 
-        TerracottaState state = STATE_V.get();
-        if (!(state instanceof TerracottaState.Fatal && ((TerracottaState.Fatal) state).isRecoverable())) {
-            return null;
-        }
-
-        try {
-            // FIXME: A temporary limit has been employed in TerracottaBundle#checkExisting, making
-            //        hash check accept 50MB at most. Calling it on JavaFX should be safe.
-            return switch (getProvider().status()) {
-                case NOT_EXIST, LEGACY_VERSION -> download();
-                case READY -> {
-                    TerracottaState.Launching launching = setState(new TerracottaState.Launching());
-                    launch(launching, false);
-                    yield launching;
-                }
-            };
-        } catch (RuntimeException | IOException e) {
-            LOG.warning("Cannot determine Terracotta state.", e);
-            return setState(new TerracottaState.Fatal(TerracottaState.Fatal.Type.UNKNOWN));
-        }
+            try {
+                return switch (getProvider().status()) {
+                    case NOT_EXIST, LEGACY_VERSION -> download();
+                    case READY -> {
+                        TerracottaState.Launching launching = setState(new TerracottaState.Launching());
+                        launch(launching, false);
+                        yield launching;
+                    }
+                };
+            } catch (RuntimeException | IOException exception) {
+                LOG.warning("Cannot determine Terracotta state.", exception);
+                return setState(new TerracottaState.Fatal(TerracottaState.Fatal.Type.UNKNOWN));
+            }
+        });
     }
 
     private static void launch(TerracottaState.Launching state, boolean removeLegacy) {
@@ -271,7 +255,7 @@ public final class TerracottaManager {
                     }
                 }
             }
-        }).whenCompleteAsync(Schedulers.javafx(), (port, exception) -> {
+        }).whenCompleteAsync(Schedulers.io(), (port, exception) -> {
             TerracottaState next;
             if (exception == null) {
                 next = new TerracottaState.Unknown(port);
@@ -286,7 +270,7 @@ public final class TerracottaManager {
     }
 
     public static Task<String> exportLogs() {
-        if (STATE_V.get() instanceof TerracottaState.PortSpecific portSpecific) {
+        if (STATE.get() instanceof TerracottaState.PortSpecific portSpecific) {
             return new GetTask(WebURL.parse(String.format("http://127.0.0.1:%d/log?fetch=true", portSpecific.port)))
                     .setSignificance(Task.Significance.MINOR);
         }
@@ -294,7 +278,7 @@ public final class TerracottaManager {
     }
 
     public static TerracottaState.Waiting setWaiting() {
-        TerracottaState state = STATE_V.get();
+        TerracottaState state = STATE.get();
         if (state instanceof TerracottaState.PortSpecific portSpecific) {
             new GetTask(WebURL.parse(String.format("http://127.0.0.1:%d/state/ide", portSpecific.port)))
                     .setSignificance(Task.Significance.MINOR)
@@ -310,7 +294,7 @@ public final class TerracottaManager {
     }
 
     public static TerracottaState.HostScanning setScanning() {
-        TerracottaState state = STATE_V.get();
+        TerracottaState state = STATE.get();
         if (state instanceof TerracottaState.PortSpecific portSpecific) {
             Task.supplyAsync(Schedulers.io(), TerracottaNodeList::fetch)
                     .thenComposeAsync(nodes -> {
@@ -330,7 +314,7 @@ public final class TerracottaManager {
     }
 
     public static Task<TerracottaState.GuestConnecting> setGuesting(String room) {
-        TerracottaState state = STATE_V.get();
+        TerracottaState state = STATE.get();
         if (state instanceof TerracottaState.PortSpecific portSpecific) {
             return Task.supplyAsync(Schedulers.io(), TerracottaNodeList::fetch)
                     .thenComposeAsync(nodes -> {
@@ -355,8 +339,7 @@ public final class TerracottaManager {
             throw new AssertionError();
         }
 
-        STATE_V.set(value);
-        STATE_D.accept(value);
+        STATE.set(value);
         return value;
     }
 
@@ -365,11 +348,13 @@ public final class TerracottaManager {
             throw new AssertionError();
         }
 
-        if (STATE_V.compareAndSet(previous, next)) {
-            STATE_D.accept(next);
-            return true;
-        } else {
-            return false;
-        }
+        AtomicBoolean changed = new AtomicBoolean();
+        STATE.update(current -> {
+            if (current != previous)
+                return current;
+            changed.set(true);
+            return next;
+        });
+        return changed.get();
     }
 }

@@ -15,7 +15,8 @@ import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.HBox;
 import org.glavo.nbt.NBTElement;
 import org.glavo.nbt.tag.Tag;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
@@ -80,7 +81,7 @@ public final class NBTEditorPage extends SpinnerPane implements DecoratorPage {
         actions.getChildren().setAll(saveButton, cancelButton);
 
         Task.supplyAsync(() -> type.read(file))
-                .whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+                .whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
                     if (exception == null) {
                         setLoading(false);
 

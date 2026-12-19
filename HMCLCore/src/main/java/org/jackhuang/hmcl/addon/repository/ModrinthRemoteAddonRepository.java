@@ -114,6 +114,11 @@ public final class ModrinthRemoteAddonRepository implements RemoteAddonRepositor
     }
 
     @Override
+    public String getSourceId() {
+        return "modrinth";
+    }
+
+    @Override
     public String getApiBaseUrl() {
         return PREFIX;
     }

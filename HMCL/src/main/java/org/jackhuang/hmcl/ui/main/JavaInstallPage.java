@@ -10,21 +10,15 @@ import javafx.geometry.Pos;
 import javafx.scene.control.SkinBase;
 import javafx.scene.layout.BorderPane;
 import javafx.scene.layout.VBox;
-import org.jackhuang.hmcl.download.java.JavaRemoteVersion;
-import org.jackhuang.hmcl.download.java.disco.DiscoJavaDistribution;
-import org.jackhuang.hmcl.download.java.disco.DiscoJavaRemoteVersion;
-import org.jackhuang.hmcl.java.HMCLJavaRepository;
 import org.jackhuang.hmcl.java.JavaInfo;
-import org.jackhuang.hmcl.java.JavaManager;
-import org.jackhuang.hmcl.java.JavaRuntime;
-import org.jackhuang.hmcl.task.Task;
+import org.jackhuang.hmcl.application.JavaApplication;
+import org.jackhuang.hmcl.application.JavaApplication.JavaDownloadVersion;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.construct.*;
 import org.jackhuang.hmcl.ui.wizard.WizardSinglePage;
+import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.HashSet;
 import java.util.Map;
@@ -32,7 +26,6 @@ import java.util.Set;
 import java.util.regex.Pattern;
 
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
-import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public final class JavaInstallPage extends WizardSinglePage {
 
@@ -41,11 +34,11 @@ public final class JavaInstallPage extends WizardSinglePage {
     private final Path file;
 
     private final JavaInfo info;
-    private final JavaRemoteVersion remoteVersion;
-    private final Map<String, Object> update;
+    private final @Nullable JavaDownloadVersion remoteVersion;
+    private final @Nullable Map<String, Object> update;
     private final StringProperty nameProperty = new SimpleStringProperty();
 
-    public JavaInstallPage(Runnable onFinish, JavaInfo info, JavaRemoteVersion remoteVersion, Map<String, Object> update, String defaultName, Path file) {
+    public JavaInstallPage(Runnable onFinish, JavaInfo info, @Nullable JavaDownloadVersion remoteVersion, @Nullable Map<String, Object> update, String defaultName, Path file) {
         super(onFinish);
         this.info = info;
         this.remoteVersion = remoteVersion;
@@ -61,14 +54,10 @@ public final class JavaInstallPage extends WizardSinglePage {
 
     @Override
     protected Object finish() {
-        Task<JavaRuntime> installTask = JavaManager.getInstallJavaTask(info.getPlatform(), nameProperty.get(), update, file);
-        return remoteVersion == null ? installTask : installTask.whenCompleteAsync((ignored, exception) -> {
-            try {
-                Files.delete(file);
-            } catch (IOException e) {
-                LOG.warning("Failed to delete file: " + file, e);
-            }
-        });
+        Map<String, Object> updateInfo = update != null ? update : Map.of();
+        return remoteVersion == null
+                ? JavaApplication.getInstallJavaTask(info.getPlatform(), nameProperty.get(), updateInfo, file)
+                : JavaApplication.getInstallDownloadedJavaTask(info.getPlatform(), nameProperty.get(), updateInfo, file);
     }
 
     @Override
@@ -104,11 +93,11 @@ public final class JavaInstallPage extends WizardSinglePage {
                     nameField.setValidators(
                             new RequiredValidator(),
                             new Validator(i18n("java.install.warning.invalid_character"),
-                                    text -> !text.startsWith(HMCLJavaRepository.MOJANG_JAVA_PREFIX) && NAME_PATTERN.matcher(text).matches()),
+                                    text -> !text.startsWith(JavaApplication.MOJANG_JAVA_PREFIX) && NAME_PATTERN.matcher(text).matches()),
                             new Validator(i18n("java.install.failed.exists"), text -> !usedNames.contains(text))
                     );
                     String defaultName = control.nameProperty.get();
-                    if (JavaManager.REPOSITORY.isInstalled(control.info.getPlatform(), defaultName)) {
+                    if (JavaApplication.isInstalled(control.info.getPlatform(), defaultName)) {
                         usedNames.add(defaultName);
                     }
                     nameField.textProperty().addListener(o -> nameField.validate());
@@ -121,10 +110,8 @@ public final class JavaInstallPage extends WizardSinglePage {
                 if (vendor != null)
                     addInfo(i18n("java.info.vendor"), vendor);
 
-                if (control.remoteVersion instanceof DiscoJavaRemoteVersion) {
-                    String distributionName = ((DiscoJavaRemoteVersion) control.remoteVersion).getDistribution();
-                    DiscoJavaDistribution distribution = DiscoJavaDistribution.of(distributionName);
-                    addInfo(i18n("java.info.disco.distribution"), distribution != null ? distribution.getDisplayName() : distributionName);
+                if (control.remoteVersion != null && control.remoteVersion.distribution() != null) {
+                    addInfo(i18n("java.info.disco.distribution"), control.remoteVersion.distributionName());
                 } else
                     addInfo(i18n("java.install.archive"), control.file.toAbsolutePath().toString());
 
@@ -136,7 +123,7 @@ public final class JavaInstallPage extends WizardSinglePage {
                     JFXButton installButton = FXUtils.newRaisedButton(i18n("button.install"));
                     installButton.setOnAction(e -> {
                         String name = control.nameProperty.get();
-                        if (JavaManager.REPOSITORY.isInstalled(control.info.getPlatform(), name)) {
+                        if (JavaApplication.isInstalled(control.info.getPlatform(), name)) {
                             Controllers.dialog(i18n("java.install.failed.exists"), null, MessageDialogPane.MessageType.WARNING);
                             usedNames.add(name);
                             nameField.validate();

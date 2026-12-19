@@ -5,35 +5,22 @@ package org.jackhuang.hmcl.setting;
 import com.google.gson.*;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.property.*;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableList;
-import javafx.collections.ObservableMap;
-import javafx.collections.ObservableSet;
-import javafx.scene.paint.Color;
-import javafx.scene.paint.Paint;
-import org.glavo.monetfx.ColorStyle;
-import org.hildan.fxgson.creators.ObservableListCreator;
-import org.hildan.fxgson.creators.ObservableMapCreator;
-import org.hildan.fxgson.creators.ObservableSetCreator;
-import org.hildan.fxgson.factories.JavaFxPropertyTypeAdapterFactory;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.auth.AccountID;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.java.JavaRuntime;
 import org.jackhuang.hmcl.theme.BackgroundLoadPolicy;
-import org.jackhuang.hmcl.theme.BuiltinBackground;
 import org.jackhuang.hmcl.theme.NetworkBackgroundImageCachePolicy;
-import org.jackhuang.hmcl.theme.ThemeColor;
 import org.jackhuang.hmcl.theme.ThemeReference;
-import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.gson.*;
 import org.jackhuang.hmcl.util.i18n.SupportedLocale;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
+import org.jackhuang.hmcl.util.state.WritableState;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
-import java.nio.file.Path;
 import java.util.*;
 
 /// Stores the current workspace's main launcher settings.
@@ -44,7 +31,7 @@ import java.util.*;
 /// JSON files managed by [SettingsManager].
 @JsonAdapter(value = LauncherSettings.Adapter.class)
 @NotNullByDefault
-public final class LauncherSettings extends ObservableSetting implements JsonSchemaSetting {
+public final class LauncherSettings extends JsonSetting implements JsonSchemaSetting {
 
     /// The JSON schema supported by this launcher settings class.
     public static final JsonSchema CURRENT_SCHEMA = new JsonSchema("launcher-settings", new JsonSchema.Version(1, 0, 0));
@@ -82,15 +69,10 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
     /// Theme appearance override key for background opacity.
     public static final String THEME_APPEARANCE_BACKGROUND_OPACITY = "backgroundOpacity";
 
-    /// Gson instance used for launcher settings and related settings objects that depend on JavaFX properties.
+    /// Framework-independent codec retaining the established launcher settings JSON representation.
     public static final Gson SETTINGS_GSON = new GsonBuilder()
-            .registerTypeAdapter(Path.class, PathTypeAdapter.INSTANCE)
+            .registerTypeAdapter(java.nio.file.Path.class, PathTypeAdapter.INSTANCE)
             .registerTypeAdapter(UUID.class, UUIDTypeAdapter.INSTANCE)
-            .registerTypeAdapter(ObservableList.class, new ObservableListCreator())
-            .registerTypeAdapter(ObservableSet.class, new ObservableSetCreator())
-            .registerTypeAdapter(ObservableMap.class, new ObservableMapCreator())
-            .registerTypeAdapterFactory(new JavaFxPropertyTypeAdapterFactory(true, true))
-            .registerTypeAdapter(Paint.class, new PaintAdapter())
             .setPrettyPrinting()
             .setObjectToNumberStrategy(ToNumberPolicy.LONG_OR_DOUBLE)
             .create();
@@ -100,14 +82,14 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
     /// @param json the JSON object to read
     /// @return the deserialized launcher settings
     /// @throws JsonParseException if the JSON cannot be deserialized as launcher settings
-    public static LauncherSettings fromJson(JsonObject json) throws JsonParseException {
+    public static @Nullable LauncherSettings fromJson(JsonObject json) throws JsonParseException {
         return SETTINGS_GSON.fromJson(json, LauncherSettings.class);
     }
 
     /// Creates empty launcher settings using current defaults.
     public LauncherSettings() {
         tracker.markDirty(schema);
-        register();
+        registerStates();
     }
 
     /// Serializes these launcher settings to formatted JSON.
@@ -119,10 +101,10 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The schema used by this launcher settings file.
     @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-    private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+    private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-    /// Returns the schema property.
-    public ObjectProperty<JsonSchema> schemaProperty() {
+    /// Returns the schema state and mutation contract.
+    public WritableState<JsonSchema> schemaProperty() {
         return schema;
     }
 
@@ -170,55 +152,55 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The launcher UI language.
     @SerializedName("language")
-    private final ObjectProperty<SupportedLocale> language = new SimpleObjectProperty<>(SupportedLocale.DEFAULT);
+    private final MutableState<@Nullable SupportedLocale> language = new MutableState<>(SupportedLocale.DEFAULT);
 
-    /// Returns the launcher UI language property.
-    public ObjectProperty<SupportedLocale> languageProperty() {
+    /// Returns the launcher UI language state and mutation contract.
+    public WritableState<@Nullable SupportedLocale> languageProperty() {
         return language;
     }
 
     /// Whether preview builds are accepted by update checks.
     @SerializedName("acceptPreviewUpdate")
-    private final BooleanProperty acceptPreviewUpdate = new SimpleBooleanProperty(false);
+    private final MutableState<Boolean> acceptPreviewUpdate = new MutableState<>(false);
 
-    /// Returns the preview update opt-in property.
-    public BooleanProperty acceptPreviewUpdateProperty() {
+    /// Returns the preview update opt-in state and mutation contract.
+    public WritableState<Boolean> acceptPreviewUpdateProperty() {
         return acceptPreviewUpdate;
     }
 
     /// Whether automatic update dialogs are disabled.
     @SerializedName("disableAutoShowUpdateDialog")
-    private final BooleanProperty disableAutoShowUpdateDialog = new SimpleBooleanProperty(false);
+    private final MutableState<Boolean> disableAutoShowUpdateDialog = new MutableState<>(false);
 
-    /// Returns the automatic update dialog disable property.
-    public BooleanProperty disableAutoShowUpdateDialogProperty() {
+    /// Returns the automatic update dialog disable state and mutation contract.
+    public WritableState<Boolean> disableAutoShowUpdateDialogProperty() {
         return disableAutoShowUpdateDialog;
     }
 
     /// Whether April Fools features are disabled.
     @SerializedName("disableAprilFools")
-    private final BooleanProperty disableAprilFools = new SimpleBooleanProperty(false);
+    private final MutableState<Boolean> disableAprilFools = new MutableState<>(false);
 
-    /// Returns the April Fools disable property.
-    public BooleanProperty disableAprilFoolsProperty() {
+    /// Returns the April Fools disable state and mutation contract.
+    public WritableState<Boolean> disableAprilFoolsProperty() {
         return disableAprilFools;
     }
 
     /// The common Minecraft directory selection mode.
     @SerializedName("commonDirectoryType")
-    private final ObjectProperty<EnumCommonDirectory> commonDirectoryType = new RawPreservingObjectProperty<>(EnumCommonDirectory.DEFAULT);
+    private final RawPreservingState<@Nullable EnumCommonDirectory> commonDirectoryType = new RawPreservingState<>(EnumCommonDirectory.DEFAULT);
 
-    /// Returns the common Minecraft directory selection mode property.
-    public ObjectProperty<EnumCommonDirectory> commonDirectoryTypeProperty() {
+    /// Returns the common Minecraft directory selection mode state and mutation contract.
+    public WritableState<@Nullable EnumCommonDirectory> commonDirectoryTypeProperty() {
         return commonDirectoryType;
     }
 
     /// The custom common Minecraft directory path.
     @SerializedName("commonDirectory")
-    private final StringProperty commonDirectory = new SimpleStringProperty();
+    private final MutableState<@Nullable String> commonDirectory = new MutableState<>(null);
 
-    /// Returns the custom common Minecraft directory property.
-    public StringProperty commonDirectoryProperty() {
+    /// Returns the custom common Minecraft directory state and mutation contract.
+    public WritableState<@Nullable String> commonDirectoryProperty() {
         return commonDirectory;
     }
 
@@ -231,8 +213,8 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
     ///
     /// @return the effective directory path, or `null` when the configured mode is not recognized
     public String getResolvedCommonDirectory() {
-        EnumCommonDirectory type = commonDirectoryType.get();
-        String customPath = commonDirectory.get();
+        @Nullable EnumCommonDirectory type = commonDirectoryType.get();
+        @Nullable String customPath = commonDirectory.get();
 
         return type == EnumCommonDirectory.CUSTOM && StringUtils.isNotBlank(customPath)
                 ? customPath
@@ -241,10 +223,10 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The maximum number of log lines kept in log views.
     @SerializedName("logLines")
-    private final ObjectProperty<@Nullable Integer> logLines = new SimpleObjectProperty<>();
+    private final MutableState<@Nullable Integer> logLines = new MutableState<>(null);
 
-    /// Returns the log line limit property.
-    public ObjectProperty<@Nullable Integer> logLinesProperty() {
+    /// Returns the log line limit state and mutation contract.
+    public WritableState<@Nullable Integer> logLinesProperty() {
         return logLines;
     }
 
@@ -254,11 +236,10 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The installed theme selected by the launcher, or `null` when older settings do not contain a theme reference.
     @SerializedName("selectedTheme")
-    private final ObjectProperty<@Nullable ThemeReference> selectedTheme =
-            new SimpleObjectProperty<>(DEFAULT_THEME_REFERENCE);
+    private final MutableState<@Nullable ThemeReference> selectedTheme = new MutableState<>(DEFAULT_THEME_REFERENCE);
 
-    /// Returns the selected installed theme property.
-    public ObjectProperty<@Nullable ThemeReference> selectedThemeProperty() {
+    /// Returns the selected installed theme state and mutation contract.
+    public WritableState<@Nullable ThemeReference> selectedThemeProperty() {
         return selectedTheme;
     }
 
@@ -271,66 +252,88 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// Theme appearance setting keys overridden by the launcher.
     @SerializedName("themeAppearanceOverrides")
-    private final ObservableSet<String> themeAppearanceOverrides = FXCollections.observableSet();
+    private final MutableState<@Unmodifiable Set<String>> themeAppearanceOverrides = new MutableState<>(Set.of());
 
     /// Returns the theme appearance setting keys overridden by the launcher.
-    public ObservableSet<String> getThemeAppearanceOverrides() {
-        return themeAppearanceOverrides;
+    public @Unmodifiable Set<String> getThemeAppearanceOverrides() {
+        return themeAppearanceOverrides.get();
+    }
+
+    /// Observes immutable membership snapshots independently from presentation collections.
+    public State<@Unmodifiable Set<String>> themeAppearanceOverridesState() {
+        return themeAppearanceOverrides.view();
+    }
+
+    /// Replaces the owned override snapshot while preserving insertion order.
+    public void setThemeAppearanceOverrides(Collection<String> overrides) {
+        themeAppearanceOverrides.set(Collections.unmodifiableSet(new LinkedHashSet<>(overrides)));
+    }
+
+    /// Adds or removes one appearance override atomically.
+    public void setThemeAppearanceOverridden(String key, boolean overridden) {
+        themeAppearanceOverrides.update(previous -> {
+            Set<String> updated = new LinkedHashSet<>(previous);
+            if (overridden)
+                updated.add(key);
+            else
+                updated.remove(key);
+            return Collections.unmodifiableSet(updated);
+        });
     }
 
     // Theme appearance values
 
     /// The configured theme brightness mode identifier.
     @SerializedName("themeBrightnessMode")
-    private final StringProperty themeBrightnessMode = new SimpleStringProperty("auto");
+    private final MutableState<@Nullable String> themeBrightnessMode = new MutableState<>("auto");
 
-    /// Returns the theme brightness mode property.
-    public StringProperty themeBrightnessModeProperty() {
+    /// Returns the theme brightness mode state and mutation contract.
+    public WritableState<@Nullable String> themeBrightnessModeProperty() {
         return themeBrightnessMode;
     }
 
-    /// The custom launcher theme color preserved when dynamic color extraction is used.
+    /// Serialized color name or CSS color text preserved while dynamic color extraction is used.
     @SerializedName("customThemeColor")
-    private final ObjectProperty<ThemeColor> customThemeColor = new SimpleObjectProperty<>(ThemeColor.DEFAULT);
+    private final RawPreservingState<@Nullable String> customThemeColor = new RawPreservingState<>("blue");
 
-    /// Returns the custom launcher theme color property.
-    public ObjectProperty<ThemeColor> customThemeColorProperty() {
+    /// Returns the custom launcher theme color state and mutation contract.
+    public WritableState<@Nullable String> customThemeColorProperty() {
         return customThemeColor;
     }
 
     /// The source used to choose the launcher Monet theme color seed.
     @SerializedName("themeColorType")
-    private final ObjectProperty<ThemeColorType> themeColorType = new RawPreservingObjectProperty<>(ThemeColorType.DEFAULT);
+    private final RawPreservingState<@Nullable ThemeColorType> themeColorType = new RawPreservingState<>(ThemeColorType.DEFAULT);
 
-    /// Returns the launcher theme color source type property.
-    public ObjectProperty<ThemeColorType> themeColorTypeProperty() {
+    /// Returns the launcher theme color source type state and mutation contract.
+    public WritableState<@Nullable ThemeColorType> themeColorTypeProperty() {
         return themeColorType;
     }
 
-    /// The MonetFX color style used to generate the launcher color scheme.
+    /// Serialized color-style identifier interpreted by the presentation adapter.
     @SerializedName("themeColorStyle")
-    private final ObjectProperty<ColorStyle> themeColorStyle = new RawPreservingObjectProperty<>(ColorStyle.FIDELITY);
+    private final RawPreservingState<@Nullable String> themeColorStyle = new RawPreservingState<>("FIDELITY");
 
-    /// Returns the launcher theme color style property.
-    public ObjectProperty<ColorStyle> themeColorStyleProperty() {
+    /// Returns the launcher theme color style state and mutation contract.
+    public WritableState<@Nullable String> themeColorStyleProperty() {
         return themeColorStyle;
     }
 
     /// Whether the launcher title bar is transparent.
     @SerializedName("titleBarTransparent")
-    private final BooleanProperty titleBarTransparent = new SimpleBooleanProperty(false);
+    private final MutableState<Boolean> titleBarTransparent = new MutableState<>(false);
 
-    /// Returns the transparent title-bar property.
-    public BooleanProperty titleBarTransparentProperty() {
+    /// Returns the transparent title-bar state and mutation contract.
+    public WritableState<Boolean> titleBarTransparentProperty() {
         return titleBarTransparent;
     }
 
     /// Whether translucent launcher backgrounds reveal content behind the window.
     @SerializedName("windowTransparent")
-    private final BooleanProperty windowTransparent = new SimpleBooleanProperty(false);
+    private final MutableState<Boolean> windowTransparent = new MutableState<>(false);
 
-    /// Returns the window transparency property.
-    public BooleanProperty windowTransparentProperty() {
+    /// Returns the window transparency state and mutation contract.
+    public WritableState<Boolean> windowTransparentProperty() {
         return windowTransparent;
     }
 
@@ -338,46 +341,46 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The launcher background source type.
     @SerializedName("backgroundType")
-    private final ObjectProperty<BackgroundType> backgroundType = new RawPreservingObjectProperty<>(BackgroundType.DEFAULT);
+    private final RawPreservingState<@Nullable BackgroundType> backgroundType = new RawPreservingState<>(BackgroundType.DEFAULT);
 
-    /// Returns the launcher background source type property.
-    public ObjectProperty<BackgroundType> backgroundTypeProperty() {
+    /// Returns the launcher background source type state and mutation contract.
+    public WritableState<@Nullable BackgroundType> backgroundTypeProperty() {
         return backgroundType;
     }
 
     /// The selected built-in launcher wallpaper ID.
     @SerializedName("builtinBackgroundId")
-    private final StringProperty builtinBackgroundId = new SimpleStringProperty(BuiltinBackground.FALLBACK.id());
+    private final MutableState<@Nullable String> builtinBackgroundId = new MutableState<>("2021-08-26");
 
-    /// Returns the selected built-in launcher wallpaper ID property.
-    public StringProperty builtinBackgroundIdProperty() {
+    /// Returns the selected built-in launcher wallpaper ID state and mutation contract.
+    public WritableState<@Nullable String> builtinBackgroundIdProperty() {
         return builtinBackgroundId;
     }
 
     /// The local custom launcher background image path.
     @SerializedName("customBackgroundImagePath")
-    private final StringProperty customBackgroundImagePath = new SimpleStringProperty();
+    private final MutableState<@Nullable String> customBackgroundImagePath = new MutableState<>(null);
 
-    /// Returns the local custom launcher background image path property.
-    public StringProperty customBackgroundImagePathProperty() {
+    /// Returns the local custom launcher background image path state and mutation contract.
+    public WritableState<@Nullable String> customBackgroundImagePathProperty() {
         return customBackgroundImagePath;
     }
 
     /// The remote network launcher background image URL.
     @SerializedName("networkBackgroundImageUrl")
-    private final StringProperty networkBackgroundImageUrl = new SimpleStringProperty();
+    private final MutableState<@Nullable String> networkBackgroundImageUrl = new MutableState<>(null);
 
-    /// Returns the remote network launcher background image URL property.
-    public StringProperty networkBackgroundImageUrlProperty() {
+    /// Returns the remote network launcher background image URL state and mutation contract.
+    public WritableState<@Nullable String> networkBackgroundImageUrlProperty() {
         return networkBackgroundImageUrl;
     }
 
-    /// The custom launcher background paint.
+    /// Serialized CSS background paint interpreted by the presentation adapter.
     @SerializedName("customBackgroundPaint")
-    private final ObjectProperty<@Nullable Paint> customBackgroundPaint = new SimpleObjectProperty<>();
+    private final RawPreservingState<@Nullable String> customBackgroundPaint = new RawPreservingState<>(null);
 
-    /// Returns the custom launcher background paint property.
-    public ObjectProperty<@Nullable Paint> customBackgroundPaintProperty() {
+    /// Returns the custom launcher background paint state and mutation contract.
+    public WritableState<@Nullable String> customBackgroundPaintProperty() {
         return customBackgroundPaint;
     }
 
@@ -385,10 +388,10 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The launcher background opacity value.
     @SerializedName("backgroundOpacity")
-    private final DoubleProperty backgroundOpacity = new SimpleDoubleProperty(1.0);
+    private final MutableState<Double> backgroundOpacity = new MutableState<>(1.0);
 
-    /// Returns the custom launcher background opacity value property.
-    public DoubleProperty backgroundOpacityProperty() {
+    /// Returns the custom launcher background opacity value state and mutation contract.
+    public WritableState<Double> backgroundOpacityProperty() {
         return backgroundOpacity;
     }
 
@@ -396,40 +399,37 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The URL image cache policy for network launcher backgrounds.
     @SerializedName("networkBackgroundImageCachePolicy")
-    private final ObjectProperty<NetworkBackgroundImageCachePolicy> networkBackgroundImageCachePolicy =
-            new RawPreservingObjectProperty<>(NetworkBackgroundImageCachePolicy.ENABLED);
+    private final RawPreservingState<@Nullable NetworkBackgroundImageCachePolicy> networkBackgroundImageCachePolicy = new RawPreservingState<>(NetworkBackgroundImageCachePolicy.ENABLED);
 
     /// Returns the URL image cache policy for network launcher backgrounds.
-    public ObjectProperty<NetworkBackgroundImageCachePolicy> networkBackgroundImageCachePolicyProperty() {
+    public WritableState<@Nullable NetworkBackgroundImageCachePolicy> networkBackgroundImageCachePolicyProperty() {
         return networkBackgroundImageCachePolicy;
     }
 
     /// The fallback source used when the selected launcher background cannot be loaded.
     @SerializedName("backgroundFallbackType")
-    private final ObjectProperty<BackgroundType> backgroundFallbackType =
-            new RawPreservingObjectProperty<>(BackgroundType.BUILTIN);
+    private final RawPreservingState<@Nullable BackgroundType> backgroundFallbackType = new RawPreservingState<>(BackgroundType.BUILTIN);
 
-    /// Returns the launcher background fallback source type property.
-    public ObjectProperty<BackgroundType> backgroundFallbackTypeProperty() {
+    /// Returns the launcher background fallback source type state and mutation contract.
+    public WritableState<@Nullable BackgroundType> backgroundFallbackTypeProperty() {
         return backgroundFallbackType;
     }
 
-    /// The fallback paint used when the selected launcher background cannot be loaded.
+    /// Serialized CSS fallback paint used when the selected background cannot be loaded.
     @SerializedName("backgroundFallbackPaint")
-    private final ObjectProperty<Paint> backgroundFallbackPaint = new SimpleObjectProperty<>(Color.WHITE);
+    private final RawPreservingState<@Nullable String> backgroundFallbackPaint = new RawPreservingState<>("#ffffff");
 
-    /// Returns the launcher background fallback paint property.
-    public ObjectProperty<Paint> backgroundFallbackPaintProperty() {
+    /// Returns the launcher background fallback paint state and mutation contract.
+    public WritableState<@Nullable String> backgroundFallbackPaintProperty() {
         return backgroundFallbackPaint;
     }
 
     /// How the launcher displays its window while the selected background is loading.
     @SerializedName("backgroundLoadPolicy")
-    private final ObjectProperty<BackgroundLoadPolicy> backgroundLoadPolicy =
-            new RawPreservingObjectProperty<>(BackgroundLoadPolicy.WAIT_FOR_BACKGROUND);
+    private final RawPreservingState<@Nullable BackgroundLoadPolicy> backgroundLoadPolicy = new RawPreservingState<>(BackgroundLoadPolicy.WAIT_FOR_BACKGROUND);
 
-    /// Returns the launcher background loading policy property.
-    public ObjectProperty<BackgroundLoadPolicy> backgroundLoadPolicyProperty() {
+    /// Returns the launcher background loading policy state and mutation contract.
+    public WritableState<@Nullable BackgroundLoadPolicy> backgroundLoadPolicyProperty() {
         return backgroundLoadPolicy;
     }
 
@@ -437,28 +437,28 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// The font family used by launcher log views.
     @SerializedName("logFontFamily")
-    private final StringProperty logFontFamily = new SimpleStringProperty();
+    private final MutableState<@Nullable String> logFontFamily = new MutableState<>(null);
 
-    /// Returns the launcher log font family property.
-    public StringProperty logFontFamilyProperty() {
+    /// Returns the launcher log font family state and mutation contract.
+    public WritableState<@Nullable String> logFontFamilyProperty() {
         return logFontFamily;
     }
 
     /// The launcher log font size.
     @SerializedName("logFontSize")
-    private final DoubleProperty logFontSize = new SimpleDoubleProperty(12);
+    private final MutableState<Double> logFontSize = new MutableState<>(12.0);
 
-    /// Returns the launcher log font size property.
-    public DoubleProperty logFontSizeProperty() {
+    /// Returns the launcher log font size state and mutation contract.
+    public WritableState<Double> logFontSizeProperty() {
         return logFontSize;
     }
 
     /// The font family used by launcher chrome.
     @SerializedName("launcherFontFamily")
-    private final StringProperty launcherFontFamily = new SimpleStringProperty();
+    private final MutableState<@Nullable String> launcherFontFamily = new MutableState<>(null);
 
-    /// Returns the launcher chrome font family property.
-    public StringProperty launcherFontFamilyProperty() {
+    /// Returns the launcher chrome font family state and mutation contract.
+    public WritableState<@Nullable String> launcherFontFamilyProperty() {
         return launcherFontFamily;
     }
 
@@ -466,117 +466,111 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
 
     /// Whether UI animations are disabled.
     @SerializedName("animationDisabled")
-    private final ObjectProperty<@Nullable Boolean> animationDisabled = new SimpleObjectProperty<>();
+    private final MutableState<@Nullable Boolean> animationDisabled = new MutableState<>(null);
 
-    /// Returns the UI animation disable property.
-    public ObjectProperty<@Nullable Boolean> animationDisabledProperty() {
+    /// Returns the UI animation disable state and mutation contract.
+    public WritableState<@Nullable Boolean> animationDisabledProperty() {
         return animationDisabled;
-    }
-
-    public boolean isAnimationDisabled() {
-        // Avoid accessing FXUtils too early during startup
-        return Objects.requireNonNullElseGet(animationDisabled.get(), () ->
-                FXUtils.REDUCED_MOTION == Boolean.TRUE || !JavaRuntime.CURRENT_JIT_ENABLED || !FXUtils.GPU_ACCELERATION_ENABLED);
     }
 
     // Networks
 
     /// Whether HMCL automatically selects the number of download threads.
     @SerializedName("autoDownloadThreads")
-    private final BooleanProperty autoDownloadThreads = new SimpleBooleanProperty(true);
+    private final MutableState<Boolean> autoDownloadThreads = new MutableState<>(true);
 
-    /// Returns the automatic download thread count property.
-    public BooleanProperty autoDownloadThreadsProperty() {
+    /// Returns the automatic download thread count state and mutation contract.
+    public WritableState<Boolean> autoDownloadThreadsProperty() {
         return autoDownloadThreads;
     }
 
     /// The configured number of download threads.
     @SerializedName("downloadThreads")
-    private final IntegerProperty downloadThreads = new SimpleIntegerProperty(64);
+    private final MutableState<Integer> downloadThreads = new MutableState<>(64);
 
-    /// Returns the download thread count property.
-    public IntegerProperty downloadThreadsProperty() {
+    /// Returns the download thread count state and mutation contract.
+    public WritableState<Integer> downloadThreadsProperty() {
         return downloadThreads;
     }
 
     /// The selected game version list download source.
     @SerializedName("versionListSource")
-    private final ObjectProperty<DownloadSource> versionListSource = new RawPreservingObjectProperty<>(DownloadSource.DEFAULT);
+    private final RawPreservingState<@Nullable DownloadSource> versionListSource = new RawPreservingState<>(DownloadSource.DEFAULT);
 
-    /// Returns the selected game version list download source property.
-    public ObjectProperty<DownloadSource> versionListSourceProperty() {
+    /// Returns the selected game version list download source state and mutation contract.
+    public WritableState<@Nullable DownloadSource> versionListSourceProperty() {
         return versionListSource;
     }
 
     /// The selected file download source.
     @SerializedName("fileDownloadSource")
-    private final ObjectProperty<DownloadSource> fileDownloadSource = new RawPreservingObjectProperty<>(DownloadSource.DEFAULT);
+    private final RawPreservingState<@Nullable DownloadSource> fileDownloadSource = new RawPreservingState<>(DownloadSource.DEFAULT);
 
-    /// Returns the selected file download source property.
-    public ObjectProperty<DownloadSource> fileDownloadSourceProperty() {
+    /// Returns the selected file download source state and mutation contract.
+    public WritableState<@Nullable DownloadSource> fileDownloadSourceProperty() {
         return fileDownloadSource;
     }
 
     /// The selected default add-on source ID.
     @SerializedName("defaultAddonSource")
-    private final StringProperty defaultAddonSource = new SimpleStringProperty("modrinth");
+    private final MutableState<@Nullable String> defaultAddonSource = new MutableState<>("modrinth");
 
-    /// Returns the selected default add-on source ID property.
-    public StringProperty defaultAddonSourceProperty() {
+    /// Returns the selected default add-on source ID state and mutation contract.
+    public WritableState<@Nullable String> defaultAddonSourceProperty() {
         return defaultAddonSource;
     }
 
     /// Whether proxy authentication is enabled.
     @SerializedName("hasProxyAuth")
-    private final BooleanProperty hasProxyAuth = new SimpleBooleanProperty();
+    private final MutableState<Boolean> hasProxyAuth = new MutableState<>(false);
 
-    /// Returns the proxy authentication enable property.
-    public BooleanProperty hasProxyAuthProperty() {
+    /// Returns the proxy authentication enable state and mutation contract.
+    public WritableState<Boolean> hasProxyAuthProperty() {
         return hasProxyAuth;
     }
 
     /// The configured network proxy selection mode.
     @SerializedName("proxyType")
-    private final ObjectProperty<ProxyType> proxyType = new SimpleObjectProperty<>(ProxyType.SYSTEM);
+    private final MutableState<@Nullable ProxyType> proxyType = new MutableState<>(ProxyType.SYSTEM);
 
-    /// Returns the network proxy selection mode property.
-    public ObjectProperty<ProxyType> proxyTypeProperty() {
+    /// Returns the network proxy selection mode state and mutation contract.
+    public WritableState<@Nullable ProxyType> proxyTypeProperty() {
         return proxyType;
     }
 
     /// The configured network proxy host.
     @SerializedName("proxyHost")
-    private final StringProperty proxyHost = new SimpleStringProperty();
+    private final MutableState<@Nullable String> proxyHost = new MutableState<>(null);
 
-    /// Returns the network proxy host property.
-    public StringProperty proxyHostProperty() {
+    /// Returns the network proxy host state and mutation contract.
+    public WritableState<@Nullable String> proxyHostProperty() {
         return proxyHost;
     }
 
     /// The configured network proxy port.
     @SerializedName("proxyPort")
-    private final IntegerProperty proxyPort = new SimpleIntegerProperty();
+    private final MutableState<Integer> proxyPort = new MutableState<>(0);
 
-    /// Returns the network proxy port property.
-    public IntegerProperty proxyPortProperty() {
+    /// Returns the network proxy port state and mutation contract.
+    public WritableState<Integer> proxyPortProperty() {
         return proxyPort;
     }
 
     /// The configured proxy authentication username.
     @SerializedName("proxyUser")
-    private final StringProperty proxyUser = new SimpleStringProperty();
+    private final MutableState<@Nullable String> proxyUser = new MutableState<>(null);
 
-    /// Returns the proxy authentication username property.
-    public StringProperty proxyUserProperty() {
+    /// Returns the proxy authentication username state and mutation contract.
+    public WritableState<@Nullable String> proxyUserProperty() {
         return proxyUser;
     }
 
     /// The configured proxy authentication password.
     @SerializedName("proxyPassword")
-    private final StringProperty proxyPassword = new SimpleStringProperty();
+    private final MutableState<@Nullable String> proxyPassword = new MutableState<>(null);
 
-    /// Returns the proxy authentication password property.
-    public StringProperty proxyPasswordProperty() {
+    /// Returns the proxy authentication password state and mutation contract.
+    public WritableState<@Nullable String> proxyPasswordProperty() {
         return proxyPassword;
     }
 
@@ -584,84 +578,81 @@ public final class LauncherSettings extends ObservableSetting implements JsonSch
     ///
     /// This field is owned by [GameDirectoryManager]. Code outside [GameDirectoryManager] should not modify it directly.
     @SerializedName(PROPERTY_SELECTED_GAME_DIRECTORY)
-    private final ObjectProperty<@Nullable GameDirectoryID> selectedGameDirectory =
-            new SimpleObjectProperty<>(this, PROPERTY_SELECTED_GAME_DIRECTORY);
+    private final MutableState<@Nullable GameDirectoryID> selectedGameDirectory = new MutableState<>(null);
 
-    /// Returns the selected game directory ID property.
+    /// Returns the selected game directory ID state and mutation contract.
     ///
     /// This property is exposed for persistence and [GameDirectoryManager] integration. Code outside [GameDirectoryManager]
     /// should use `GameDirectoryManager.setSelectedGameDirectory` instead of modifying this property directly.
-    public ObjectProperty<@Nullable GameDirectoryID> selectedGameDirectoryProperty() {
+    public WritableState<@Nullable GameDirectoryID> selectedGameDirectoryProperty() {
         return selectedGameDirectory;
     }
 
     /// The default game setting preset ID.
     @SerializedName(PROPERTY_DEFAULT_GAME_SETTINGS_PRESET)
-    private final ObjectProperty<@Nullable GameSettingsPresetID> defaultGameSettingsPreset =
-            new SimpleObjectProperty<>(this, PROPERTY_DEFAULT_GAME_SETTINGS_PRESET);
+    private final MutableState<@Nullable GameSettingsPresetID> defaultGameSettingsPreset = new MutableState<>(null);
 
-    /// Returns the default game setting preset ID property.
-    public ObjectProperty<@Nullable GameSettingsPresetID> defaultGameSettingsPresetProperty() {
+    /// Returns the default game setting preset ID state and mutation contract.
+    public WritableState<@Nullable GameSettingsPresetID> defaultGameSettingsPresetProperty() {
         return defaultGameSettingsPreset;
     }
 
-    /// Selected instance IDs keyed by game directory ID.
-    ///
-    /// This field is owned by [GameDirectoryManager]. Code outside [GameDirectoryManager] should not modify it directly.
+    /// Immutable selected-instance IDs keyed by game directory, replaced atomically on each edit.
     @SerializedName(PROPERTY_SELECTED_INSTANCE)
-    private final ObservableMap<GameDirectoryID, GameInstanceID> selectedInstance = FXCollections.observableHashMap();
+    private final MutableState<@Unmodifiable Map<GameDirectoryID, GameInstanceID>> selectedInstance =
+            new MutableState<>(Map.of());
 
-    /// Returns selected instance IDs keyed by game directory ID.
-    ///
-    /// The map stores persisted selected instance values by game directory ID.
-    public ObservableMap<GameDirectoryID, GameInstanceID> getSelectedInstance() {
-        return selectedInstance;
+    /// Returns read-only state for persisted per-directory selection IDs.
+    public State<@Unmodifiable Map<GameDirectoryID, GameInstanceID>> selectedInstanceState() {
+        return selectedInstance.view();
     }
 
-    /// Returns the selected instance ID for the given game directory ID.
-    ///
-    /// The value is loaded by the game repository for the matching game directory.
+    /// Returns the immutable snapshot of persisted selected-instance IDs.
+    public @Unmodifiable Map<GameDirectoryID, GameInstanceID> getSelectedInstance() {
+        return selectedInstance.get();
+    }
+
+    /// Returns the selected instance ID for a game directory, or `null` if no selection is stored.
     public @Nullable GameInstanceID getSelectedInstance(@Nullable GameDirectoryID gameDirectoryId) {
-        return gameDirectoryId != null ? selectedInstance.get(gameDirectoryId) : null;
+        return gameDirectoryId != null ? selectedInstance.get().get(gameDirectoryId) : null;
     }
 
-    /// Sets the selected instance ID for the given game directory ID.
-    ///
-    /// Blank values remove the persisted selected instance entry.
+    /// Persists a selection atomically; `null` removes the directory's stored selection.
     public void setSelectedInstance(@Nullable GameDirectoryID gameDirectoryId, @Nullable GameInstanceID selectedInstance) {
-        if (gameDirectoryId == null) {
+        if (gameDirectoryId == null)
             return;
-        }
-
-        if (selectedInstance != null) {
-            this.selectedInstance.put(gameDirectoryId, selectedInstance);
-        } else {
-            this.selectedInstance.remove(gameDirectoryId);
-        }
+        this.selectedInstance.update(current -> {
+            Map<GameDirectoryID, GameInstanceID> updated = new HashMap<>(current);
+            if (selectedInstance != null)
+                updated.put(gameDirectoryId, selectedInstance);
+            else
+                updated.remove(gameDirectoryId);
+            return Map.copyOf(updated);
+        });
     }
 
     // Accounts
 
     /// The preferred login type to use when the user wants to add an account.
     @SerializedName("preferredLoginType")
-    private final StringProperty preferredLoginType = new SimpleStringProperty();
+    private final MutableState<@Nullable String> preferredLoginType = new MutableState<>(null);
 
-    /// Returns the preferred login type property.
-    public StringProperty preferredLoginTypeProperty() {
+    /// Returns the preferred login type state and mutation contract.
+    public WritableState<@Nullable String> preferredLoginTypeProperty() {
         return preferredLoginType;
     }
 
     /// The selected account reference.
     @SerializedName("selectedAccount")
-    private final ObjectProperty<@Nullable AccountID> selectedAccount = new SimpleObjectProperty<>();
+    private final MutableState<@Nullable AccountID> selectedAccount = new MutableState<>(null);
 
-    /// Returns the selected account reference property.
-    public ObjectProperty<@Nullable AccountID> selectedAccountProperty() {
+    /// Returns the selected account reference state and mutation contract.
+    public WritableState<@Nullable AccountID> selectedAccountProperty() {
         return selectedAccount;
     }
 
     /// JSON adapter for [LauncherSettings].
-    public static final class Adapter extends ObservableSetting.Adapter<LauncherSettings> {
+    public static final class Adapter extends JsonSetting.Adapter<LauncherSettings> {
         /// Creates empty launcher settings for deserialization.
         @Override
         protected LauncherSettings createInstance() {

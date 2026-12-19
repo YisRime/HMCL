@@ -2,15 +2,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.main;
 
+import org.jackhuang.hmcl.application.GameDirectoryManager;
 import com.jfoenix.controls.JFXPopup;
 import javafx.beans.property.ReadOnlyObjectProperty;
 import javafx.scene.layout.Region;
 import org.jackhuang.hmcl.game.GameInstanceID;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.application.ModpackApplication;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.setting.GameDirectoryManager;
-import org.jackhuang.hmcl.terracotta.TerracottaMetadata;
+import org.jackhuang.hmcl.application.TerracottaApplication;
+import org.jackhuang.hmcl.ui.binding.AccountBindings;
+import org.jackhuang.hmcl.ui.binding.GameDirectoryBindings;
 import org.jackhuang.hmcl.ui.Controllers;
 import org.jackhuang.hmcl.ui.FXUtils;
 import org.jackhuang.hmcl.ui.SVG;
@@ -27,7 +28,7 @@ import org.jackhuang.hmcl.ui.instances.GameListPopupMenu;
 import org.jackhuang.hmcl.ui.instances.Instances;
 import org.jackhuang.hmcl.ui.nbt.NBTEditorPage;
 import org.jackhuang.hmcl.ui.nbt.NBTFileType;
-import org.jackhuang.hmcl.upgrade.UpdateChecker;
+import org.jackhuang.hmcl.ui.binding.UpdateBindings;
 import org.jackhuang.hmcl.util.Lang;
 import org.jackhuang.hmcl.util.StringUtils;
 import org.jackhuang.hmcl.util.io.FileUtils;
@@ -54,12 +55,12 @@ public class RootPage extends DecoratorAnimatedPage implements DecoratorPage {
         AccountAdvancedListItem accountListItem = new AccountAdvancedListItem();
         accountListItem.setOnAction(e -> Controllers.navigate(Controllers.getAccountListPage()));
         FXUtils.onSecondaryButtonClicked(accountListItem, () -> AccountListPopupMenu.show(accountListItem, JFXPopup.PopupVPosition.TOP, JFXPopup.PopupHPosition.LEFT, accountListItem.getWidth(), 0));
-        accountListItem.accountProperty().bind(Accounts.selectedAccountProperty());
+        accountListItem.accountProperty().bind(AccountBindings.selectedAccountProperty());
 
         // second item in left sidebar
         GameAdvancedListItem gameInstanceItem = new GameAdvancedListItem();
         gameInstanceItem.setOnAction(e -> {
-            @Nullable HMCLGameInstance instance = GameDirectoryManager.getSelectedRepository().getSelectedInstance();
+            @Nullable ManagedGameInstance instance = GameDirectoryManager.getSelectedRepository().getSelectedInstance();
             if (instance == null) {
                 Controllers.navigate(Controllers.getGameListPage());
             } else {
@@ -67,7 +68,7 @@ public class RootPage extends DecoratorAnimatedPage implements DecoratorPage {
             }
         });
         FXUtils.onScroll(gameInstanceItem, getMainPage().getInstances(), list -> {
-            @Nullable HMCLGameInstance currentGame = getMainPage().getCurrentGame();
+            @Nullable ManagedGameInstance currentGame = getMainPage().getCurrentGame();
             @Nullable GameInstanceID currentId = currentGame != null ? currentGame.getId() : null;
             return Lang.indexWhere(list, instance -> instance.getId().equals(currentId));
         }, instance -> instance.getRepository().setSelectedInstance(instance));
@@ -116,7 +117,7 @@ public class RootPage extends DecoratorAnimatedPage implements DecoratorPage {
         terracottaItem.setLeftIcon(SVG.GRAPH2);
         terracottaItem.setTitle(i18n("terracotta"));
         terracottaItem.setOnAction(e -> {
-            if (TerracottaMetadata.PROVIDER != null) {
+            if (TerracottaApplication.isAvailable()) {
                 Controllers.navigate(Controllers.getTerracottaPage());
             } else {
                 String message;
@@ -184,8 +185,8 @@ public class RootPage extends DecoratorAnimatedPage implements DecoratorPage {
                         }
                     });
 
-            FXUtils.onChangeAndOperate(GameDirectoryManager.selectedInstanceProperty(), mainPage::setCurrentGame);
-            mainPage.latestVersionProperty().bind(UpdateChecker.latestVersionProperty());
+            FXUtils.onChangeAndOperate(GameDirectoryBindings.selectedInstanceProperty(), mainPage::setCurrentGame);
+            mainPage.latestVersionProperty().bind(UpdateBindings.latestVersionProperty());
             this.mainPage = mainPage;
         }
         return mainPage;

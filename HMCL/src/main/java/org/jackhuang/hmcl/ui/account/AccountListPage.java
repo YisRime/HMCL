@@ -15,46 +15,54 @@ import javafx.scene.control.Tooltip;
 import javafx.scene.layout.VBox;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.setting.SettingsManager;
+import org.jackhuang.hmcl.application.AccountApplication;
+import org.jackhuang.hmcl.application.SettingsApplication;
 import org.jackhuang.hmcl.ui.*;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
 import org.jackhuang.hmcl.ui.construct.AdvancedListItem;
 import org.jackhuang.hmcl.ui.decorator.DecoratorAnimatedPage;
 import org.jackhuang.hmcl.ui.decorator.DecoratorPage;
 import org.jackhuang.hmcl.util.RegionUtils;
-import org.jackhuang.hmcl.util.javafx.BindingMapping;
-import org.jackhuang.hmcl.util.javafx.MappedObservableList;
+import org.jackhuang.hmcl.ui.binding.MappedObservableList;
 import org.jetbrains.annotations.Nullable;
 import org.jetbrains.annotations.UnmodifiableView;
 
 import java.util.Locale;
 
-import static org.jackhuang.hmcl.setting.SettingsManager.userSettings;
+import static org.jackhuang.hmcl.application.SettingsApplication.userSettings;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
-import static org.jackhuang.hmcl.util.javafx.ExtendedProperties.createSelectedItemPropertyFor;
+import static org.jackhuang.hmcl.ui.binding.ExtendedProperties.createSelectedItemPropertyFor;
 
 /// Displays account creation methods and the configured account list.
 public final class AccountListPage extends DecoratorAnimatedPage implements DecoratorPage {
     /// Whether offline and third-party account creation is restricted.
     static final BooleanProperty RESTRICTED = new SimpleBooleanProperty(true);
 
+    /// Owns UI-thread delivery until offline-account creation becomes available.
+    private static final FXStateBinding<Boolean> offlineAccountsEnabled =
+            new FXStateBinding<>(userSettings().enableOfflineAccountState());
+
     static {
         String property = System.getProperty("hmcl.offline.auth.restricted", "auto");
 
         if ("false".equals(property)
                 || "auto".equals(property) && "CN".equals(RegionUtils.MACHINE_REGION)
-                || SettingsManager.userSettings().enableOfflineAccountProperty().get())
+                || offlineAccountsEnabled.get()) {
+            offlineAccountsEnabled.dispose();
             RESTRICTED.set(false);
-        else
-            userSettings().enableOfflineAccountProperty().addListener(new ChangeListener<Boolean>() {
+        } else {
+            offlineAccountsEnabled.addListener(new ChangeListener<Boolean>() {
+                /// Releases the bridge after the first enablement, retaining the existing one-way UI policy.
                 @Override
-                public void changed(ObservableValue<? extends Boolean> o, Boolean oldValue, Boolean newValue) {
-                    if (newValue) {
-                        userSettings().enableOfflineAccountProperty().removeListener(this);
+                public void changed(ObservableValue<? extends Boolean> observable, Boolean previous, Boolean current) {
+                    if (current) {
+                        offlineAccountsEnabled.removeListener(this);
+                        offlineAccountsEnabled.dispose();
                         RESTRICTED.set(false);
                     }
                 }
             });
+        }
     }
 
     /// The account entries derived from the configured accounts.
@@ -80,7 +88,7 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
         microsoftItem.setTitle(i18n("account.methods.microsoft"));
         microsoftItem.setLeftIcon(SVG.MICROSOFT);
         microsoftItem.setOnAction(e -> {
-            if (SettingsManager.isUserGameAccountsReadOnly()) {
+            if (SettingsApplication.isUserGameAccountsReadOnly()) {
                 confirmOverwriteUserAccounts(() -> Controllers.dialog(new MicrosoftAccountLoginPane()));
             } else {
                 Controllers.dialog(new MicrosoftAccountLoginPane());
@@ -105,10 +113,10 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
                 FXUtils.installFastTooltip(offlineItem, i18n("account.login.restricted"));
             } else {
                 offlineItem.setOnAction(e -> {
-                    if (SettingsManager.isUserGameAccountsReadOnly()) {
-                        confirmOverwriteUserAccounts(() -> Controllers.dialog(new CreateAccountPane(Accounts.FACTORY_OFFLINE)));
+                    if (SettingsApplication.isUserGameAccountsReadOnly()) {
+                        confirmOverwriteUserAccounts(() -> Controllers.dialog(new CreateAccountPane(AccountApplication.getOfflineLoginMethod())));
                     } else {
-                        Controllers.dialog(new CreateAccountPane(Accounts.FACTORY_OFFLINE));
+                        Controllers.dialog(new CreateAccountPane(AccountApplication.getOfflineLoginMethod()));
                     }
                 });
             }
@@ -120,14 +128,14 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
                 item.getStyleClass().add("navigation-drawer-item");
                 item.setLeftIcon(SVG.DRESSER);
                 item.setRightAction(SVG.CLOSE, () -> {
-                    if (SettingsManager.isAuthlibInjectorServersReadOnly()) {
+                    if (SettingsApplication.isAuthlibInjectorServersReadOnly()) {
                         confirmOverwriteAuthlibInjectorServers(() -> confirmRemoveAuthlibInjectorServer(server));
                     } else {
                         confirmRemoveAuthlibInjectorServer(server);
                     }
                 });
 
-                ObservableValue<String> title = BindingMapping.of(server, AuthlibInjectorServer::getName);
+                ObservableValue<String> title = new FXStateBinding<>(server.nameState());
                 item.titleProperty().bind(title);
                 item.setSubtitle(server.getDisplayHostUrl());
 
@@ -138,7 +146,7 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
                 } else {
                     tooltip.textProperty().bind(Bindings.format("%s (%s)", title, server.getUrl()));
                     item.setOnAction(e -> {
-                        if (SettingsManager.isUserGameAccountsReadOnly()) {
+                        if (SettingsApplication.isUserGameAccountsReadOnly()) {
                             confirmOverwriteUserAccounts(() -> Controllers.dialog(new CreateAccountPane(server)));
                         } else {
                             Controllers.dialog(new CreateAccountPane(server));
@@ -163,7 +171,7 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
         addAuthServerItem.setSubtitle(i18n("account.methods.authlib_injector"));
         addAuthServerItem.setLeftIcon(SVG.ADD_CIRCLE);
         addAuthServerItem.setOnAction(e -> {
-            if (SettingsManager.isAuthlibInjectorServersReadOnly()) {
+            if (SettingsApplication.isAuthlibInjectorServersReadOnly()) {
                 confirmOverwriteAuthlibInjectorServers(
                         () -> Controllers.dialog(new AddAuthlibInjectorServerPane()));
             } else {
@@ -212,7 +220,7 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
     /// Confirms overwriting the user account files before continuing the account operation.
     private static void confirmOverwriteUserAccounts(Runnable action) {
         Controllers.confirmBackupAndOverwrite(i18n("account.storage.read_only"), () -> {
-            SettingsManager.forceOverwriteUserGameAccounts();
+            SettingsApplication.forceOverwriteUserGameAccounts();
             action.run();
         });
     }
@@ -220,7 +228,7 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
     /// Confirms overwriting the authlib-injector server list before continuing the server operation.
     private static void confirmOverwriteAuthlibInjectorServers(Runnable action) {
         Controllers.confirmBackupAndOverwrite(i18n("account.injector.server.storage.read_only"), () -> {
-            SettingsManager.forceOverwriteAuthlibInjectorServers();
+            SettingsApplication.forceOverwriteAuthlibInjectorServers();
             action.run();
         });
     }
@@ -228,7 +236,7 @@ public final class AccountListPage extends DecoratorAnimatedPage implements Deco
     /// Asks the user to confirm removing an authlib-injector server.
     private void confirmRemoveAuthlibInjectorServer(AuthlibInjectorServer server) {
         Controllers.confirm(i18n("button.remove.confirm"), i18n("button.remove"), () -> {
-            authServers.remove(server);
+            SettingsApplication.removeAuthlibInjectorServer(server);
         }, null);
     }
 }

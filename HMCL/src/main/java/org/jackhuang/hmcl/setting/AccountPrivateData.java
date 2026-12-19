@@ -11,28 +11,29 @@ import com.google.gson.JsonSerializationContext;
 import com.google.gson.JsonSerializer;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableMap;
 import org.jackhuang.hmcl.auth.AccountID;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonSerializable;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
 import java.lang.reflect.Type;
+import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 /// Stores private account data in a protected payload.
 @JsonAdapter(AccountPrivateData.Adapter.class)
 @NotNullByDefault
 @JsonSerializable
-final class AccountPrivateData extends ObservableSetting implements JsonSchemaSetting {
+final class AccountPrivateData extends JsonSetting implements JsonSchemaSetting {
     /// The JSON schema supported by this account private data store.
     static final JsonSchema CURRENT_SCHEMA =
             new JsonSchema("account-private-data", new JsonSchema.Version(1, 0, 0));
@@ -44,16 +45,15 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
     AccountPrivateData() {
         tracker.markDirty(schema);
         tracker.markDirty(privateData);
-        register();
+        registerStates();
     }
 
     /// The schema used by this account private data store file.
     @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-    private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+    private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-    /// Private account data keyed by account ID.
-    private final ObservableMap<AccountID, JsonObject> privateData =
-            FXCollections.observableMap(new LinkedHashMap<>());
+    /// Private account data snapshots, never exposing the mutable JSON objects stored internally.
+    private final MutableState<@Unmodifiable Map<AccountID, JsonObject>> privateData = new MutableState<>(Map.of());
 
     /// Whether this account private data store may be saved back to its JSON file.
     private transient boolean savable = true;
@@ -61,9 +61,9 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
     /// Whether the next successful save should back up the current on-disk file first.
     private transient boolean backupOnNextSave;
 
-    /// Returns the schema property.
-    public ObjectProperty<JsonSchema> schemaProperty() {
-        return schema;
+    /// Returns the schema as read-only framework-independent state.
+    public State<JsonSchema> schemaState() {
+        return schema.view();
     }
 
     /// Returns the schema used by this account private data store file.
@@ -78,9 +78,11 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
         this.schema.set(Objects.requireNonNull(schema));
     }
 
-    /// Returns private account data keyed by account ID.
-    ObservableMap<AccountID, JsonObject> getPrivateData() {
-        return privateData;
+    /// Returns an ordered unmodifiable snapshot containing independent, caller-owned JSON objects.
+    @Unmodifiable Map<AccountID, JsonObject> getPrivateData() {
+        Map<AccountID, JsonObject> snapshot = new LinkedHashMap<>();
+        privateData.get().forEach((id, value) -> snapshot.put(id, value.deepCopy()));
+        return Collections.unmodifiableMap(snapshot);
     }
 
     /// Returns the protection mode selected for writing account private data.
@@ -121,9 +123,9 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
             AccountID accountID,
             List<AccountPrivateData> privateDataStores) {
         for (AccountPrivateData privateDataStore : privateDataStores) {
-            @Nullable JsonObject accountPrivateData = privateDataStore.privateData.get(accountID);
+            @Nullable JsonObject accountPrivateData = privateDataStore.privateData.get().get(accountID);
             if (accountPrivateData != null) {
-                return accountPrivateData;
+                return accountPrivateData.deepCopy();
             }
         }
         return null;
@@ -134,7 +136,7 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
     /// @param accountID the stable account ID
     /// @return whether this store contains private data for the account ID
     boolean containsPrivateData(AccountID accountID) {
-        return privateData.containsKey(accountID);
+        return privateData.get().containsKey(accountID);
     }
 
     /// Removes private data for the account ID.
@@ -142,7 +144,16 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
     /// @param accountID the stable account ID
     /// @return whether private data was removed
     boolean removePrivateData(AccountID accountID) {
-        return privateData.remove(accountID) != null;
+        AtomicBoolean removed = new AtomicBoolean();
+        privateData.update(current -> {
+            if (!current.containsKey(accountID))
+                return current;
+            Map<AccountID, JsonObject> updated = new LinkedHashMap<>(current);
+            updated.remove(accountID);
+            removed.set(true);
+            return Collections.unmodifiableMap(updated);
+        });
+        return removed.get();
     }
 
     /// Stores private data for the account ID, or removes existing private data when the object is empty.
@@ -151,20 +162,24 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
     /// @param accountPrivateData the private account data
     void putPrivateData(AccountID accountID, JsonObject accountPrivateData) {
         if (accountPrivateData.isEmpty()) {
-            privateData.remove(accountID);
-        } else {
-            privateData.put(accountID, accountPrivateData);
+            removePrivateData(accountID);
+            return;
         }
+        JsonObject value = accountPrivateData.deepCopy();
+        privateData.update(current -> {
+            if (value.equals(current.get(accountID)))
+                return current;
+            Map<AccountID, JsonObject> updated = new LinkedHashMap<>(current);
+            updated.put(accountID, value);
+            return Collections.unmodifiableMap(updated);
+        });
     }
 
     /// Replaces this private data store with another store.
     ///
     /// @param other the private data store to copy from
     void replaceWith(AccountPrivateData other) {
-        privateData.clear();
-        for (Map.Entry<AccountID, JsonObject> entry : other.privateData.entrySet()) {
-            putPrivateData(entry.getKey(), entry.getValue());
-        }
+        privateData.set(other.getPrivateData());
     }
 
     /// JSON adapter for [AccountPrivateData].
@@ -179,7 +194,7 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
                 AccountPrivateData accountPrivateData,
                 JsonSerializationContext context) {
             JsonArray payload = new JsonArray();
-            for (Map.Entry<AccountID, JsonObject> entry : accountPrivateData.privateData.entrySet()) {
+            for (Map.Entry<AccountID, JsonObject> entry : accountPrivateData.privateData.get().entrySet()) {
                 JsonObject item = new JsonObject();
                 item.add("accountID", context.serialize(entry.getKey(), AccountID.class));
                 item.add("privateData", entry.getValue());
@@ -222,7 +237,7 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
                     continue;
                 }
 
-                JsonElement privateDataElement = item.get("privateData");
+                @Nullable JsonElement privateDataElement = item.get("privateData");
                 if (privateDataElement == null || !privateDataElement.isJsonObject()) {
                     continue;
                 }
@@ -259,7 +274,7 @@ final class AccountPrivateData extends ObservableSetting implements JsonSchemaSe
 
             AccountPrivateData accountPrivateData = new AccountPrivateData();
             Map<String, JsonElement> values = new LinkedHashMap<>(object.asMap());
-            JsonElement schema = values.remove(JsonSchema.PROPERTY_SCHEMA);
+            @Nullable JsonElement schema = values.remove(JsonSchema.PROPERTY_SCHEMA);
             if (schema != null && schema.isJsonPrimitive() && schema.getAsJsonPrimitive().isString()) {
                 accountPrivateData.setSchema(new JsonSchema(schema.getAsString()));
             }

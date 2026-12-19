@@ -6,6 +6,8 @@ import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.game.HMCLGameInstance;
 import org.jackhuang.hmcl.game.LauncherHelper;
 import org.jackhuang.hmcl.game.QuickPlayOption;
+import org.jackhuang.hmcl.util.platform.OperatingSystem;
+import org.jackhuang.hmcl.util.platform.SystemInfo;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
@@ -19,12 +21,12 @@ public final class GameLaunchApplication {
     }
 
     /// Starts a game launch with the supplied options on the interaction's UI thread.
-    public static void launch(HMCLGameInstance gameInstance, Account account, Options options, LaunchInteraction interaction) {
+    public static void launch(ManagedGameInstance gameInstance, Account account, Options options, LaunchInteraction interaction) {
         createHelper(gameInstance, account, options, interaction).launch();
     }
 
     /// Writes a launch script with the supplied options on the interaction's UI thread.
-    public static void makeLaunchScript(HMCLGameInstance gameInstance, Account account, Path scriptFile,
+    public static void makeLaunchScript(ManagedGameInstance gameInstance, Account account, Path scriptFile,
                                         Options options, LaunchInteraction interaction) {
         createHelper(gameInstance, account, options, interaction).makeLaunchScript(scriptFile);
     }
@@ -34,10 +36,28 @@ public final class GameLaunchApplication {
         return LauncherHelper.countMangedProcesses();
     }
 
+    /// Returns whether the supplied extension is valid for a launch script on this platform.
+    public static boolean isValidScriptExtension(String extension) {
+        if (SystemInfo.CURRENT_OS == OperatingSystem.WINDOWS) {
+            return extension.equalsIgnoreCase("bat") || extension.equalsIgnoreCase("ps1");
+        }
+        return extension.equalsIgnoreCase("sh") || extension.equalsIgnoreCase("bash")
+                || extension.equalsIgnoreCase("command") || extension.equalsIgnoreCase("ps1");
+    }
+
+    /// Returns the default launch-script extension for this platform.
+    public static String getDefaultScriptExtension() {
+        return switch (SystemInfo.CURRENT_OS) {
+            case WINDOWS -> "bat";
+            case MACOS -> "command";
+            default -> "sh";
+        };
+    }
+
     /// Creates the existing workflow without exposing its implementation to UI callers.
-    private static LauncherHelper createHelper(HMCLGameInstance gameInstance, Account account,
+    private static LauncherHelper createHelper(ManagedGameInstance gameInstance, Account account,
                                                 Options options, LaunchInteraction interaction) {
-        LauncherHelper helper = new LauncherHelper(gameInstance, account, interaction);
+        LauncherHelper helper = new LauncherHelper((HMCLGameInstance) gameInstance, account, interaction);
         if (options.keepLauncherOpen)
             helper.setKeep();
         if (options.testMode)

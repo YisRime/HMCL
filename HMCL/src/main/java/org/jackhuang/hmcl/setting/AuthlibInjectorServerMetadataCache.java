@@ -5,17 +5,18 @@ package org.jackhuang.hmcl.setting;
 import com.google.gson.JsonParseException;
 import com.google.gson.annotations.JsonAdapter;
 import com.google.gson.annotations.SerializedName;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
-import javafx.collections.FXCollections;
-import javafx.collections.ObservableList;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
 import org.jackhuang.hmcl.util.gson.JsonSchema;
 import org.jackhuang.hmcl.util.gson.JsonSerializable;
-import org.jackhuang.hmcl.util.gson.ObservableSetting;
+import org.jackhuang.hmcl.util.gson.JsonSetting;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
+import org.jetbrains.annotations.Unmodifiable;
 
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Objects;
 
 import static org.jackhuang.hmcl.util.logging.Logger.LOG;
@@ -27,7 +28,7 @@ import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 @JsonAdapter(AuthlibInjectorServerMetadataCache.Adapter.class)
 @NotNullByDefault
 @JsonSerializable
-final class AuthlibInjectorServerMetadataCache extends ObservableSetting implements JsonSchemaSetting {
+final class AuthlibInjectorServerMetadataCache extends JsonSetting implements JsonSchemaSetting {
     /// The JSON schema supported by this metadata cache.
     static final JsonSchema CURRENT_SCHEMA =
             new JsonSchema("authlib-injector-server-metadata", new JsonSchema.Version(1, 0, 0));
@@ -35,16 +36,16 @@ final class AuthlibInjectorServerMetadataCache extends ObservableSetting impleme
     /// Creates an empty metadata cache.
     AuthlibInjectorServerMetadataCache() {
         tracker.markDirty(schema);
-        register();
+        registerStates();
     }
 
     /// The schema used by this metadata cache file.
     @SerializedName(JsonSchema.PROPERTY_SCHEMA)
-    private final ObjectProperty<JsonSchema> schema = new SimpleObjectProperty<>(CURRENT_SCHEMA);
+    private final MutableState<JsonSchema> schema = new MutableState<>(CURRENT_SCHEMA);
 
-    /// Returns the schema property.
-    ObjectProperty<JsonSchema> schemaProperty() {
-        return schema;
+    /// Returns read-only schema state.
+    State<JsonSchema> schemaState() {
+        return schema.view();
     }
 
     /// Returns the schema used by this metadata cache file.
@@ -91,11 +92,11 @@ final class AuthlibInjectorServerMetadataCache extends ObservableSetting impleme
 
     /// Authlib-injector metadata entries.
     @SerializedName("servers")
-    private final ObservableList<Entry> servers = FXCollections.observableArrayList();
+    private final MutableState<@Unmodifiable List<Entry>> servers = new MutableState<>(List.of());
 
-    /// Returns authlib-injector metadata entries.
-    ObservableList<Entry> getServers() {
-        return servers;
+    /// Returns an immutable snapshot of cached responses.
+    @Unmodifiable List<Entry> getServers() {
+        return servers.get();
     }
 
     /// Initializes metadata for a server that is being connected to this cache.
@@ -112,15 +113,13 @@ final class AuthlibInjectorServerMetadataCache extends ObservableSetting impleme
 
     /// Restores cached metadata into the given server when a valid cache entry exists.
     void restore(AuthlibInjectorServer server) {
-        int index = indexOf(server.getUrl());
-        if (index < 0) {
+        @Nullable Entry entry = servers.get().stream()
+                .filter(candidate -> server.getUrl().equals(candidate.getUrl())).findFirst().orElse(null);
+        if (entry == null)
             return;
-        }
-
-        Entry entry = servers.get(index);
         String metadataResponse = entry.getMetadataResponse();
         if (metadataResponse.isEmpty()) {
-            servers.remove(index);
+            remove(server);
             return;
         }
 
@@ -128,39 +127,39 @@ final class AuthlibInjectorServerMetadataCache extends ObservableSetting impleme
             server.restoreMetadataCache(metadataResponse, entry.getMetadataTimestamp());
         } catch (JsonParseException e) {
             LOG.warning("Ignoring malformed authlib-injector server metadata cache: " + server.getUrl(), e);
-            servers.remove(index);
+            remove(server);
         }
     }
 
     /// Stores the current metadata response from the given server when it has one.
     void store(AuthlibInjectorServer server) {
-        server.getMetadataResponse().ifPresent(metadataResponse -> {
-            Entry entry = new Entry(server.getUrl(), metadataResponse, server.getMetadataTimestamp());
-            int index = indexOf(server.getUrl());
-            if (index >= 0) {
-                servers.set(index, entry);
-            } else {
-                servers.add(entry);
+        @Nullable AuthlibInjectorServer.Metadata metadata = server.getMetadata();
+        if (metadata != null)
+            putEntry(new Entry(server.getUrl(), metadata.response(), metadata.timestamp()));
+    }
+
+    /// Replaces one cached response by URL while preserving endpoint order and suppressing unchanged saves.
+    void putEntry(Entry entry) {
+        servers.update(current -> {
+            List<Entry> updated = new ArrayList<>(current);
+            for (int i = 0; i < updated.size(); i++) {
+                Entry previous = updated.get(i);
+                if (entry.getUrl().equals(previous.getUrl())) {
+                    if (entry.getMetadataResponse().equals(previous.getMetadataResponse())
+                            && entry.getMetadataTimestamp() == previous.getMetadataTimestamp())
+                        return current;
+                    updated.set(i, entry);
+                    return List.copyOf(updated);
+                }
             }
+            updated.add(entry);
+            return List.copyOf(updated);
         });
     }
 
-    /// Removes cached metadata for the given server.
+    /// Removes cached metadata for the given server without exposing mutable storage.
     void remove(AuthlibInjectorServer server) {
-        int index = indexOf(server.getUrl());
-        if (index >= 0) {
-            servers.remove(index);
-        }
-    }
-
-    /// Returns the index of the cache entry for the given normalized server URL.
-    private int indexOf(String url) {
-        for (int i = 0; i < servers.size(); i++) {
-            if (url.equals(servers.get(i).getUrl())) {
-                return i;
-            }
-        }
-        return -1;
+        servers.update(current -> current.stream().filter(entry -> !server.getUrl().equals(entry.getUrl())).toList());
     }
 
     /// Metadata cached for one authlib-injector server.
@@ -212,7 +211,7 @@ final class AuthlibInjectorServerMetadataCache extends ObservableSetting impleme
 
     /// JSON adapter for [AuthlibInjectorServerMetadataCache].
     @NotNullByDefault
-    static final class Adapter extends ObservableSetting.Adapter<AuthlibInjectorServerMetadataCache> {
+    static final class Adapter extends JsonSetting.Adapter<AuthlibInjectorServerMetadataCache> {
         /// Creates an empty metadata cache for deserialization.
         @Override
         protected AuthlibInjectorServerMetadataCache createInstance() {

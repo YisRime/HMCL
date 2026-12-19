@@ -8,7 +8,7 @@ import org.jackhuang.hmcl.ui.skin.SkinCanvas;
 import org.jackhuang.hmcl.ui.skin.SkinCanvasSupport;
 import org.jackhuang.hmcl.ui.skin.animation.SkinAniRunning;
 import org.jackhuang.hmcl.ui.skin.animation.SkinAniWavingArms;
-import org.jackhuang.hmcl.game.TexturesLoader;
+import org.jackhuang.hmcl.ui.image.TexturesLoader;
 
 import java.util.function.Consumer;
 

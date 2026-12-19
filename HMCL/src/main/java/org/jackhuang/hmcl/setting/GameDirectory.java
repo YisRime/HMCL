@@ -4,15 +4,14 @@ package org.jackhuang.hmcl.setting;
 
 import com.google.gson.*;
 import com.google.gson.annotations.JsonAdapter;
-import javafx.application.Platform;
-import javafx.beans.InvalidationListener;
-import javafx.beans.Observable;
-import javafx.beans.property.ObjectProperty;
-import javafx.beans.property.SimpleObjectProperty;
 import org.jackhuang.hmcl.util.PortablePath;
 import org.jackhuang.hmcl.util.ToStringBuilder;
 import org.jackhuang.hmcl.util.i18n.LocalizedText;
-import org.jackhuang.hmcl.util.javafx.ObservableHelper;
+import org.jackhuang.hmcl.util.state.ChangeSource;
+import org.jackhuang.hmcl.util.state.ChangeSupport;
+import org.jackhuang.hmcl.util.state.MutableState;
+import org.jackhuang.hmcl.util.state.State;
+import org.jackhuang.hmcl.util.state.Subscription;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
 
@@ -22,7 +21,7 @@ import java.util.Objects;
 /// Persistent configuration for a game directory.
 @JsonAdapter(GameDirectory.Serializer.class)
 @NotNullByDefault
-public final class GameDirectory implements Observable {
+public final class GameDirectory implements ChangeSource {
     /// The stable game directory ID.
     private final GameDirectoryID id;
 
@@ -32,11 +31,11 @@ public final class GameDirectory implements Observable {
     }
 
     /// The game directory path.
-    private final ObjectProperty<PortablePath> path;
+    private final MutableState<PortablePath> path;
 
-    /// Returns the game directory path property.
-    public ObjectProperty<PortablePath> pathProperty() {
-        return path;
+    /// Returns read-only path state; changes are delivered on the mutating thread.
+    public State<PortablePath> pathState() {
+        return path.view();
     }
 
     /// Returns the game directory path.
@@ -50,11 +49,11 @@ public final class GameDirectory implements Observable {
     }
 
     /// The custom localized game directory name, or `null` when no name is stored.
-    private final ObjectProperty<@Nullable LocalizedText> name;
+    private final MutableState<@Nullable LocalizedText> name;
 
-    /// Returns the custom localized game directory name property.
-    public ObjectProperty<@Nullable LocalizedText> nameProperty() {
-        return name;
+    /// Returns read-only custom-name state without selecting a presentation thread.
+    public State<@Nullable LocalizedText> nameState() {
+        return name.view();
     }
 
     /// Returns the custom localized game directory name, or `null` when no name is stored.
@@ -68,11 +67,11 @@ public final class GameDirectory implements Observable {
     }
 
     /// The migrated legacy game settings preset ID, or `null` when this game directory uses the default preset.
-    private final ObjectProperty<@Nullable GameSettingsPresetID> legacyGameSettings;
+    private final MutableState<@Nullable GameSettingsPresetID> legacyGameSettings;
 
-    /// Returns the migrated legacy game settings preset ID property.
-    public ObjectProperty<@Nullable GameSettingsPresetID> legacyGameSettingsProperty() {
-        return legacyGameSettings;
+    /// Returns read-only state for the migrated legacy preset reference.
+    public State<@Nullable GameSettingsPresetID> legacyGameSettingsState() {
+        return legacyGameSettings.view();
     }
 
     /// Returns the migrated legacy game settings preset ID, or `null` when this game directory uses the default preset.
@@ -97,11 +96,12 @@ public final class GameDirectory implements Observable {
             PortablePath path,
             @Nullable GameSettingsPresetID legacyGameSettings) {
         this.id = Objects.requireNonNull(id);
-        this.name = new SimpleObjectProperty<>(this, "name", name);
-        this.path = new SimpleObjectProperty<>(this, "path", Objects.requireNonNull(path));
-        this.legacyGameSettings = new SimpleObjectProperty<>(this, "legacyGameSettings", legacyGameSettings);
-
-        addPropertyChangedListener(arg -> invalidate());
+        this.name = new MutableState<>(name);
+        this.path = new MutableState<>(Objects.requireNonNull(path));
+        this.legacyGameSettings = new MutableState<>(legacyGameSettings);
+        this.name.subscribe((previous, current) -> changes.invalidate());
+        this.path.subscribe((previous, current) -> changes.invalidate());
+        this.legacyGameSettings.subscribe((previous, current) -> changes.invalidate());
     }
 
     /// Returns a debug string containing the game directory path and display metadata.
@@ -113,35 +113,13 @@ public final class GameDirectory implements Observable {
                 .toString();
     }
 
-    /// Registers a listener that invalidates this game directory when any stored property changes.
-    private void addPropertyChangedListener(InvalidationListener listener) {
-        name.addListener(listener);
-        path.addListener(listener);
-        legacyGameSettings.addListener(listener);
-    }
+    /// Model notifications owned by this directory, independent of any presentation toolkit.
+    private final ChangeSupport changes = new ChangeSupport();
 
-    /// Helper that stores and dispatches invalidation listeners for this game directory.
-    private final ObservableHelper observableHelper = new ObservableHelper(this);
-
-    /// Adds an invalidation listener.
+    /// Observes committed metadata changes until the caller closes the returned handle.
     @Override
-    public void addListener(InvalidationListener listener) {
-        observableHelper.addListener(listener);
-    }
-
-    /// Removes an invalidation listener.
-    @Override
-    public void removeListener(InvalidationListener listener) {
-        observableHelper.removeListener(listener);
-    }
-
-    /// Notifies game directory observers on the JavaFX thread when the toolkit is available.
-    private void invalidate() {
-        try {
-            Platform.runLater(observableHelper::invalidate);
-        } catch (IllegalStateException e) {
-            observableHelper.invalidate();
-        }
+    public Subscription onChange(Runnable listener) {
+        return changes.onChange(listener);
     }
 
     /// Serializes and deserializes game directories.
@@ -173,13 +151,13 @@ public final class GameDirectory implements Observable {
         @Override
         public @Nullable GameDirectory deserialize(@Nullable JsonElement json, Type typeOfT, JsonDeserializationContext context) throws JsonParseException {
             if (!(json instanceof JsonObject obj)) return null;
-            GameDirectoryID id = context.deserialize(obj.get("id"), GameDirectoryID.class);
+            @Nullable GameDirectoryID id = context.deserialize(obj.get("id"), GameDirectoryID.class);
             if (id == null) {
                 throw new JsonParseException("Game directory ID cannot be null");
             } else if (GameDirectoryID.NIL.equals(id)) {
                 throw new JsonParseException("Game directory ID cannot be nil");
             }
-            PortablePath path = context.deserialize(obj.get("path"), PortablePath.class);
+            @Nullable PortablePath path = context.deserialize(obj.get("path"), PortablePath.class);
             if (path == null) {
                 throw new JsonParseException("Game directory path cannot be null");
             }

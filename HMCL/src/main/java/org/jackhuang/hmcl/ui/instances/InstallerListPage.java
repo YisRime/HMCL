@@ -2,19 +2,22 @@
 // SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
 package org.jackhuang.hmcl.ui.instances;
 
+import org.jackhuang.hmcl.application.InstanceReference;
+
 import javafx.beans.value.ObservableValue;
 import javafx.geometry.Insets;
 import javafx.scene.control.ListView;
 import javafx.stage.FileChooser;
-import org.jackhuang.hmcl.game.GameComponentAnalyzer;
+import org.jackhuang.hmcl.application.InstanceApplication;
 import org.jackhuang.hmcl.game.GameComponentType;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
-import org.jackhuang.hmcl.game.HMCLGameRepository;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameRepository;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.*;
 import org.jackhuang.hmcl.ui.download.UpdateInstallerWizardProvider;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.io.FileUtils;
 import org.jetbrains.annotations.Nullable;
 
@@ -25,12 +28,12 @@ import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
 
 public class InstallerListPage extends ListPaneBase<InstallerItem> {
     private final WeakListenerHolder listenerHolder = new WeakListenerHolder();
-    private @Nullable HMCLGameInstance gameInstance;
+    private @Nullable ManagedGameInstance gameInstance;
 
     /// Creates an installer list that reloads when `instanceContext` changes.
     ///
     /// @param instanceContext the parent page's instance property
-    public InstallerListPage(ObservableValue<? extends HMCLGameInstance.Optional> instanceContext) {
+    public InstallerListPage(ObservableValue<? extends InstanceReference> instanceContext) {
         getListView().setPadding(Insets.EMPTY);
         Objects.requireNonNull(instanceContext, "instanceContext");
         FXUtils.applyDragListener(this, it -> Set.of("jar", "exe").contains(FileUtils.getExtension(it)), mods -> {
@@ -66,15 +69,15 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
     /// Rebuilds the component controls for the selected instance, or clears them if none is selected.
     /// Minecraft editing follows the stored manifest's modifiability; other installed components
     /// require a recognized patch to expose editing controls.
-    public void loadInstance(HMCLGameInstance.Optional instance) {
-        @Nullable HMCLGameInstance gameInstance = instance.instance();
+    public void loadInstance(InstanceReference instance) {
+        @Nullable ManagedGameInstance gameInstance = instance.instance();
         this.gameInstance = gameInstance;
         if (gameInstance == null) {
             getItems().clear();
             return;
         }
 
-        HMCLGameRepository repository = gameInstance.getRepository();
+        ManagedGameRepository repository = gameInstance.getRepository();
 
         getItems().clear();
         InstallerItem.InstallerItemGroup group = new InstallerItem.InstallerItemGroup(gameInstance.getVersion(), InstallerItem.Style.LIST_ITEM);
@@ -94,7 +97,7 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
                         libraryVersion,
                         component.getComponentType() == GameComponentType.GAME
                                 ? !gameInstance.getManifest().isModifiable()
-                                : !gameInstance.getAnalyzer().isClear(component.getComponentType()),
+                                : !InstanceApplication.isComponentClear(gameInstance, component.getComponentType()),
                         false
                 ));
             } else {
@@ -105,12 +108,8 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
                 Controllers.getDecorator().startWizard(new UpdateInstallerWizardProvider(gameInstance, component.getComponentType(), libraryVersion));
             });
 
-            component.setOnRemove(() -> repository.getDependency().updateInstanceAsync(
-                            gameInstance.getId(),
-                            publishedInstance -> repository.getDependency().removeComponentAsync(
-                                    publishedInstance,
-                                    component.getComponentType()))
-                    .whenCompleteAsync(Schedulers.javafx(), (ignored, failure) -> reloadCurrentInstance())
+            component.setOnRemove(() -> InstanceApplication.removeComponent(gameInstance, component.getComponentType())
+                    .whenCompleteAsync(FXExecutors.executor(), (ignored, failure) -> reloadCurrentInstance())
                     .start());
 
             getItems().add(component);
@@ -118,19 +117,15 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
 
         var currentItems = getItems().stream().map(InstallerItem::getComponentType).toList();
         // other third-party libraries which are unable to manage.
-        for (GameComponentAnalyzer.Mark mark : gameInstance.getAnalyzer()) {
+        for (InstanceApplication.ComponentMark mark : InstanceApplication.getComponentMarks(gameInstance)) {
             if (currentItems.contains(mark.componentType())) continue;
 
             // we have done this library above.
 
             InstallerItem installerItem = new InstallerItem(mark.componentType(), InstallerItem.Style.LIST_ITEM);
             installerItem.versionProperty().set(new InstallerItem.InstalledState(mark.version(), false, false));
-            installerItem.setOnRemove(() -> repository.getDependency().updateInstanceAsync(
-                            gameInstance.getId(),
-                            publishedInstance -> repository.getDependency().removeComponentAsync(
-                                    publishedInstance,
-                                    mark.componentType()))
-                    .whenCompleteAsync(Schedulers.javafx(), (ignored, failure) -> reloadCurrentInstance())
+            installerItem.setOnRemove(() -> InstanceApplication.removeComponent(gameInstance, mark.componentType())
+                    .whenCompleteAsync(FXExecutors.executor(), (ignored, failure) -> reloadCurrentInstance())
                     .start());
 
             getItems().add(installerItem);
@@ -139,7 +134,7 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
 
     private void reloadCurrentInstance() {
         if (gameInstance != null) {
-            loadInstance(HMCLGameInstance.Optional.of(gameInstance.getRepository(), gameInstance.getId()));
+            loadInstance(InstanceReference.of(gameInstance.getRepository(), gameInstance.getId()));
         }
     }
 
@@ -156,12 +151,9 @@ public class InstallerListPage extends ListPaneBase<InstallerItem> {
             return;
         }
 
-        HMCLGameRepository repository = gameInstance.getRepository();
-        Task<?> task = repository.getDependency().updateInstanceAsync(
-                gameInstance.getId(),
-                publishedInstance -> repository.getDependency().installComponentLocalAsync(publishedInstance, file));
+        Task<?> task = InstanceApplication.installComponentLocal(gameInstance, file);
         task.setName(i18n("install.installer.install_offline"));
-        Controllers.taskDialog(task.whenCompleteAsync(Schedulers.javafx(), (ignored, exception) -> {
+        Controllers.taskDialog(task.whenCompleteAsync(FXExecutors.executor(), (ignored, exception) -> {
             if (exception == null) {
                 reloadCurrentInstance();
                 Controllers.dialog(i18n("install.success"));

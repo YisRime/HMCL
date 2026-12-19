@@ -5,24 +5,24 @@ package org.jackhuang.hmcl.ui;
 import com.jfoenix.controls.JFXButton;
 import javafx.application.Platform;
 import javafx.stage.Stage;
-import org.jackhuang.hmcl.Launcher;
 import org.jackhuang.hmcl.application.LaunchInteraction;
 import org.jackhuang.hmcl.auth.Account;
 import org.jackhuang.hmcl.auth.AuthInfo;
 import org.jackhuang.hmcl.auth.AuthenticationException;
-import org.jackhuang.hmcl.game.HMCLGameInstance;
+import org.jackhuang.hmcl.application.ManagedGameInstance;
 import org.jackhuang.hmcl.game.LaunchOptions;
 import org.jackhuang.hmcl.game.Log;
 import org.jackhuang.hmcl.launch.ProcessListener.ExitType;
 import org.jackhuang.hmcl.setting.LauncherVisibility;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane;
 import org.jackhuang.hmcl.ui.construct.PromptDialogPane;
 import org.jackhuang.hmcl.ui.construct.TaskDialogPane;
 import org.jackhuang.hmcl.util.CircularArrayList;
-import org.jackhuang.hmcl.util.TaskCancellationAction;
+import org.jackhuang.hmcl.ui.construct.TaskCancellationAction;
 import org.jackhuang.hmcl.util.platform.ManagedProcess;
 import org.jetbrains.annotations.NotNullByDefault;
 import org.jetbrains.annotations.Nullable;
@@ -45,7 +45,7 @@ public final class JavaFXLaunchInteraction implements LaunchInteraction {
     /// Preserves asynchronous dispatch for task continuations.
     @Override
     public Executor uiExecutor() {
-        return Schedulers.javafx();
+        return FXExecutors.executor();
     }
 
     /// Preserves immediate execution when the caller is already on the JavaFX thread.
@@ -143,10 +143,12 @@ public final class JavaFXLaunchInteraction implements LaunchInteraction {
                 .build());
     }
 
-    /// Wraps the existing log window without copying its shared log buffer.
+    /// Wraps the existing log window with a display buffer separate from the workflow's retained logs.
     @Override
     public LaunchInteraction.LogWindow createLogWindow(ManagedProcess process, CircularArrayList<Log> logs) {
-        org.jackhuang.hmcl.ui.LogWindow window = new org.jackhuang.hmcl.ui.LogWindow(process, logs);
+        CircularArrayList<Log> displayLogs = new CircularArrayList<>(Math.max(1, logs.size()));
+        displayLogs.addAll(logs);
+        org.jackhuang.hmcl.ui.LogWindow window = new org.jackhuang.hmcl.ui.LogWindow(process, displayLogs);
         return new LaunchInteraction.LogWindow() {
             /// Shows the JavaFX window.
             @Override
@@ -171,7 +173,7 @@ public final class JavaFXLaunchInteraction implements LaunchInteraction {
     /// Stops the launcher when the instance is configured to close it after launch.
     @Override
     public void stopApplication() {
-        Launcher.stopApplication();
+        Controllers.stopApplication();
     }
 
     /// Preserves the window visibility and startup latch ordering for each launcher setting.
@@ -219,14 +221,14 @@ public final class JavaFXLaunchInteraction implements LaunchInteraction {
             case CLOSE -> throw new Error("Never get to here");
             case HIDE -> Platform.runLater(() -> {
                 Platform.setImplicitExit(true);
-                Launcher.stopWithoutPlatform();
+                Controllers.stopWithoutPlatform();
             });
         }
     }
 
     /// Displays the existing crash window with the launch's logs and diagnostic context.
     @Override
-    public void showGameCrash(ManagedProcess process, ExitType exitType, HMCLGameInstance gameInstance,
+    public void showGameCrash(ManagedProcess process, ExitType exitType, ManagedGameInstance gameInstance,
                               LaunchOptions launchOptions, CircularArrayList<Log> logs) {
         new GameCrashWindow(process, exitType, gameInstance, launchOptions, logs).show();
     }

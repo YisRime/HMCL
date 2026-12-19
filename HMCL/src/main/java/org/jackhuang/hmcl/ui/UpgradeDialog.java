@@ -11,6 +11,7 @@ import javafx.scene.control.ScrollPane;
 import org.glavo.url.WebURL;
 import org.jackhuang.hmcl.Metadata;
 import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.construct.DialogCloseEvent;
 import org.jackhuang.hmcl.ui.construct.JFXHyperlink;
@@ -92,7 +93,7 @@ public final class UpgradeDialog extends JFXDialogLayout {
 
             renderer.mergeLineBreaks();
             return renderer.render();
-        }).whenCompleteAsync(Schedulers.javafx(), (result, exception) -> {
+        }).whenCompleteAsync(FXExecutors.executor(), (result, exception) -> {
             if (exception == null) {
                 if (result != null) {
                     ScrollPane scrollPane = new ScrollPane(result);

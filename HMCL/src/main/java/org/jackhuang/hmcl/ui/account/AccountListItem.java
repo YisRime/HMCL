@@ -3,46 +3,29 @@
 package org.jackhuang.hmcl.ui.account;
 
 import javafx.beans.binding.Bindings;
-import javafx.beans.binding.ObjectBinding;
-import javafx.beans.binding.StringBinding;
 import javafx.beans.property.SimpleStringProperty;
 import javafx.beans.property.StringProperty;
 import javafx.beans.value.ObservableBooleanValue;
 import javafx.scene.control.RadioButton;
 import javafx.scene.control.Skin;
-import javafx.scene.image.Image;
 import javafx.stage.FileChooser;
 import org.jackhuang.hmcl.auth.Account;
-import org.jackhuang.hmcl.auth.AuthenticationException;
-import org.jackhuang.hmcl.auth.ClassicAccount;
-import org.jackhuang.hmcl.auth.CredentialExpiredException;
-import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorAccount;
 import org.jackhuang.hmcl.auth.authlibinjector.AuthlibInjectorServer;
-import org.jackhuang.hmcl.auth.offline.OfflineAccount;
-import org.jackhuang.hmcl.auth.yggdrasil.CompleteGameProfile;
-import org.jackhuang.hmcl.auth.yggdrasil.TextureType;
-import org.jackhuang.hmcl.setting.Accounts;
-import org.jackhuang.hmcl.task.Schedulers;
+import org.jackhuang.hmcl.application.AccountApplication;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.ui.Controllers;
-import org.jackhuang.hmcl.ui.DialogController;
+import org.jackhuang.hmcl.ui.JavaFXAccountInteraction;
+import org.jackhuang.hmcl.ui.binding.FXStateBinding;
 import org.jackhuang.hmcl.ui.construct.MessageDialogPane.MessageType;
 import org.jackhuang.hmcl.util.StringUtils;
-import org.jackhuang.hmcl.util.skin.InvalidSkinException;
-import org.jackhuang.hmcl.util.skin.NormalizedSkin;
 import org.jetbrains.annotations.Nullable;
 
-import java.io.IOException;
-import java.nio.file.Files;
 import java.nio.file.Path;
-import java.util.Optional;
-import java.util.Set;
-import java.util.concurrent.CancellationException;
 
-import static java.util.Collections.emptySet;
 import static javafx.beans.binding.Bindings.createBooleanBinding;
 import static org.jackhuang.hmcl.util.i18n.I18n.i18n;
-import static org.jackhuang.hmcl.util.logging.Logger.LOG;
 
 public class AccountListItem extends RadioButton {
 
@@ -55,23 +38,24 @@ public class AccountListItem extends RadioButton {
         getStyleClass().clear();
         setUserData(account);
 
-        String loginTypeName = Accounts.getLocalizedLoginTypeName(Accounts.getAccountFactory(account));
+        String loginTypeName = AccountApplication.getLoginMethodForAccount(account).displayName();
         String portableSuffix = account.isPortable() ? ", " + i18n("account.portable") : "";
-        if (account instanceof AuthlibInjectorAccount) {
-            AuthlibInjectorServer server = ((AuthlibInjectorAccount) account).getServer();
+        AuthlibInjectorServer server = AccountApplication.getAuthlibInjectorServer(account);
+        if (server != null) {
             subtitle.bind(Bindings.concat(
                     loginTypeName, ", ", i18n("account.injector.server"), ": ",
-                    Bindings.createStringBinding(server::getName, server), portableSuffix));
+                    new FXStateBinding<>(server.nameState()), portableSuffix));
         } else {
             subtitle.set(loginTypeName + portableSuffix);
         }
 
-        StringBinding profileName = Bindings.createStringBinding(() -> {
+        FXStateBinding<String> profileName = new FXStateBinding<>(account.revisionState().map(ignored -> {
             String name = account.getProfileName();
             return StringUtils.isBlank(name) ? account.getProfileID().toString() : name;
-        }, account);
-        if (account instanceof ClassicAccount classicAccount) {
-            title.bind(Bindings.concat(profileName, " - ", classicAccount.getLoginName()));
+        }));
+        String loginName = AccountApplication.getLoginName(account);
+        if (loginName != null) {
+            title.bind(Bindings.concat(profileName, " - ", loginName));
         } else {
             title.bind(profileName);
         }
@@ -83,52 +67,25 @@ public class AccountListItem extends RadioButton {
     }
 
     public Task<?> refreshAsync() {
-        return Task.runAsync(() -> {
-            account.clearCache();
-            try {
-                account.logIn();
-            } catch (CredentialExpiredException e) {
-                try {
-                    DialogController.logIn(account);
-                } catch (CancellationException e1) {
-                    // ignore cancellation
-                } catch (Exception e1) {
-                    LOG.warning("Failed to refresh " + account + " with password", e1);
-                    throw e1;
-                }
-            } catch (AuthenticationException e) {
-                LOG.warning("Failed to refresh " + account + " with token", e);
-                throw e;
-            }
-        });
+        return AccountApplication.refreshAccount(account, new JavaFXAccountInteraction());
     }
 
     public ObservableBooleanValue canUploadSkin() {
-        if (account instanceof AuthlibInjectorAccount aiAccount) {
-            ObjectBinding<Optional<CompleteGameProfile>> profile = aiAccount.getYggdrasilService().getProfileRepository().binding(aiAccount.getProfileID());
-            return createBooleanBinding(() -> {
-                Set<TextureType> uploadableTextures = profile.get()
-                        .map(AuthlibInjectorAccount::getUploadableTextures)
-                        .orElse(emptySet());
-                return uploadableTextures.contains(TextureType.SKIN);
-            }, profile);
-        } else if (account instanceof OfflineAccount || account.canUploadSkin()) {
-            return createBooleanBinding(() -> true);
-        } else {
-            return createBooleanBinding(() -> false);
-        }
+        FXStateBinding<Boolean> uploadable = new FXStateBinding<>(AccountApplication.canUploadSkinState(account));
+        return createBooleanBinding(() -> Boolean.TRUE.equals(uploadable.get()), uploadable);
     }
 
     /**
      * @return the skin upload task, null if no file is selected
      */
+    /// Selects a skin file, validates it asynchronously and uploads it through the account.
     @Nullable
     public Task<?> uploadSkin() {
-        if (account instanceof OfflineAccount) {
-            Controllers.dialog(new OfflineAccountSkinPane((OfflineAccount) account));
+        if (AccountApplication.isOfflineAccount(account)) {
+            Controllers.dialog(new OfflineAccountSkinPane(account));
             return null;
         }
-        if (!account.canUploadSkin()) {
+        if (!AccountApplication.canUploadSkin(account)) {
             return null;
         }
 
@@ -141,42 +98,26 @@ public class AccountListItem extends RadioButton {
         }
 
         return refreshAsync()
-                .thenRunAsync(() -> {
-                    Image skinImg;
-                    try (var input = Files.newInputStream(selectedFile)) {
-                        skinImg = new Image(input);
-                    } catch (IOException e) {
-                        throw new InvalidSkinException("Failed to read skin image", e);
-                    }
-                    if (skinImg.isError()) {
-                        throw new InvalidSkinException("Failed to read skin image", skinImg.getException());
-                    }
-                    if (skinImg.getWidth() != 64 || (skinImg.getHeight() != 32 && skinImg.getHeight() != 64)) {
-                        throw new InvalidSkinException("Invalid skin size");
-                    }
-                    NormalizedSkin skin = new NormalizedSkin(skinImg);
-                    String model = skin.isSlim() ? "slim" : "";
-                    LOG.info("Uploading skin [" + selectedFile + "], model [" + model + "]");
-                    account.uploadSkin(skin.isSlim(), selectedFile);
-                })
+                .thenRunAsync(() -> AccountApplication.uploadSkin(account, selectedFile))
                 .thenCompose(refreshAsync())
-                .whenCompleteAsync(Schedulers.javafx(), (ignored, e) -> {
+                .whenCompleteAsync(FXExecutors.executor(), (ignored, e) -> {
                     if (e != null) {
-                        Controllers.dialog(Accounts.localizeErrorMessage(e), i18n("account.skin.upload.failed"), MessageType.ERROR);
+                        Controllers.dialog(AccountApplication.localizeErrorMessage(e), i18n("account.skin.upload.failed"), MessageType.ERROR);
                     }
                 });
     }
 
+    /// Requests writable storage when necessary, then removes the account through the business command.
     public void remove() {
-        if (!Accounts.canRemoveAccount(account)) {
+        if (!AccountApplication.canRemoveAccount(account)) {
             Controllers.confirmBackupAndOverwrite(i18n("account.storage.read_only"), () -> {
-                Accounts.forceOverwriteAccountFiles(account);
-                Accounts.getAccounts().remove(account);
+                AccountApplication.forceOverwriteAccountFiles(account);
+                AccountApplication.removeAccount(account);
             });
             return;
         }
 
-        Accounts.getAccounts().remove(account);
+        AccountApplication.removeAccount(account);
     }
 
     public Account getAccount() {

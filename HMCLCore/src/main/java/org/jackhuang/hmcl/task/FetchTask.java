@@ -711,7 +711,6 @@ public abstract class FetchTask<T extends @Nullable Object> extends Task<T> {
         }
     }
 
-    @FXThread
     public static void setDownloadExecutorConcurrency(int concurrency) {
         concurrency = Math.max(concurrency, 1);
 

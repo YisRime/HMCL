@@ -3,12 +3,13 @@
 package org.jackhuang.hmcl.ui.wizard;
 
 import javafx.scene.control.Label;
-import org.jackhuang.hmcl.task.Schedulers;
+
+import org.jackhuang.hmcl.ui.binding.FXExecutors;
 import org.jackhuang.hmcl.task.Task;
 import org.jackhuang.hmcl.task.TaskExecutor;
 import org.jackhuang.hmcl.ui.construct.TaskListPane;
 import org.jackhuang.hmcl.util.SettingsMap;
-import org.jackhuang.hmcl.util.TaskManager;
+import org.jackhuang.hmcl.ui.TaskManager;
 
 import java.util.Queue;
 
@@ -22,7 +23,7 @@ public abstract class AbstractWizardDisplayer implements WizardDisplayer {
     /// Displays task progress and submits the wizard's execution to the serial business-task queue.
     @Override
     public void handleTask(SettingsMap settings, Task<?> task) {
-        TaskExecutor executor = task.thenRunAsync(Schedulers.javafx(), this::navigateToSuccess).executor();
+        TaskExecutor executor = task.thenRunAsync(FXExecutors.executor(), this::navigateToSuccess).executor();
         TaskListPane pane = new TaskListPane();
         pane.setExecutor(executor);
         navigateTo(pane, Navigation.NavigationDirection.FINISH);

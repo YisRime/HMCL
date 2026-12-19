@@ -3,6 +3,7 @@
 package org.jackhuang.hmcl.ui;
 
 import org.jackhuang.hmcl.auth.*;
+import org.jackhuang.hmcl.application.AccountApplication;
 import org.jackhuang.hmcl.ui.account.ClassicAccountLoginDialog;
 import org.jackhuang.hmcl.ui.account.MicrosoftAccountLoginPane;
 
@@ -18,11 +19,11 @@ public final class DialogController {
     }
 
     public static AuthInfo logIn(Account account) throws CancellationException, AuthenticationException, InterruptedException {
-        if (account instanceof ClassicAccount) {
+        if (AccountApplication.isClassicAccount(account)) {
             CountDownLatch latch = new CountDownLatch(1);
             AtomicReference<AuthInfo> res = new AtomicReference<>(null);
             runInFX(() -> {
-                ClassicAccountLoginDialog pane = new ClassicAccountLoginDialog((ClassicAccount) account, it -> {
+                ClassicAccountLoginDialog pane = new ClassicAccountLoginDialog(account, it -> {
                     res.set(it);
                     latch.countDown();
                 }, latch::countDown);
@@ -30,7 +31,7 @@ public final class DialogController {
             });
             latch.await();
             return Optional.ofNullable(res.get()).orElseThrow(CancellationException::new);
-        } else if (account instanceof OAuthAccount) {
+        } else if (AccountApplication.isOAuthAccount(account)) {
             CountDownLatch latch = new CountDownLatch(1);
             AtomicReference<AuthInfo> res = new AtomicReference<>(null);
             runInFX(() -> {
@@ -43,6 +44,6 @@ public final class DialogController {
             latch.await();
             return Optional.ofNullable(res.get()).orElseThrow(CancellationException::new);
         }
-        return account.logIn();
+        return AccountApplication.logIn(account);
     }
 }
