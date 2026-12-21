@@ -428,6 +428,43 @@ public class PersonalizationPage extends StackPane {
         ComponentList backgroundLoadingList = new ComponentList();
 
         {
+            LineSelectButton<UiStyle> uiStylePane = new LineSelectButton<>();
+            uiStylePane.setTitle(i18n("settings.launcher.ui_style"));
+            uiStylePane.setSubtitle(i18n("settings.launcher.ui_style.subtitle"));
+            uiStylePane.setConverter(style -> i18n("settings.launcher.ui_style."
+                    + Objects.requireNonNullElse(style, UiStyle.DEFAULT).name().toLowerCase(Locale.ROOT)));
+            uiStylePane.setDescriptionConverter(style -> i18n("settings.launcher.ui_style."
+                    + Objects.requireNonNullElse(style, UiStyle.DEFAULT).name().toLowerCase(Locale.ROOT)
+                    + ".desc"));
+            uiStylePane.setItems(UiStyle.values());
+
+            Holder<Boolean> updatingUiStyle = new Holder<>(false);
+            InvalidationListener refreshUiStyle = ignored -> {
+                if (updatingUiStyle.value) {
+                    return;
+                }
+                updatingUiStyle.value = true;
+                try {
+                    uiStylePane.setValue(Objects.requireNonNullElse(
+                            settings().uiStyleProperty().get(), UiStyle.DEFAULT));
+                } finally {
+                    updatingUiStyle.value = false;
+                }
+            };
+
+            uiStylePane.valueProperty().addListener((observable, oldValue, newValue) -> {
+                if (updatingUiStyle.value || newValue == null) {
+                    return;
+                }
+                settings().uiStyleProperty().set(newValue);
+            });
+            settings().uiStyleProperty().addListener(refreshUiStyle);
+            refreshUiStyle.invalidated(null);
+
+            themeAppearanceList.getContent().add(uiStylePane);
+        }
+
+        {
             LineSelectButton<String> brightnessPane = new LineSelectButton<>();
             brightnessPane.setTitle(i18n("settings.launcher.brightness"));
             brightnessPane.setConverter(name -> i18n("settings.launcher.brightness."

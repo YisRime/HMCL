@@ -11,6 +11,7 @@ import javafx.geometry.Pos;
 import javafx.scene.Node;
 import javafx.scene.Parent;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.CornerRadii;
 import javafx.scene.layout.HBox;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
@@ -36,6 +37,8 @@ final class ComponentSublistWrapper extends VBox implements NoPaddingComponent {
     private Animation expandAnimation;
     private boolean expanded = false;
     private boolean heightTransitionPending = false;
+    /// The rectangle clipping the expanded content so it follows the row's bottom corners.
+    private @Nullable Rectangle contentClip;
 
     /// Creates an expandable row whose background corners also clip its header and expanded content.
     ComponentSublistWrapper(ComponentSublist sublist) {
@@ -74,20 +77,12 @@ final class ComponentSublistWrapper extends VBox implements NoPaddingComponent {
 
                     Rectangle rectangle = FXUtils.setOverflowHidden(container);
                     rectangle.getStyleClass().add("overflow-hidden");
+                    contentClip = rectangle;
 
-                    var last = PseudoClass.getPseudoClass("last");
-
-                    InvalidationListener updateArc = o -> {
-                        if (ComponentSublistWrapper.this.getPseudoClassStates().contains(last)) {
-                            rectangle.setArcHeight(4);
-                            rectangle.setArcWidth(4);
-                        } else {
-                            rectangle.setArcHeight(0);
-                            rectangle.setArcWidth(0);
-                        }
-                    };
+                    InvalidationListener updateArc = o -> updateContentClipArc();
                     updateArc.invalidated(null);
                     ComponentSublistWrapper.this.getPseudoClassStates().addListener(updateArc);
+                    backgroundProperty().addListener(updateArc);
 
                     container.getChildren().setAll(sublist);
                     ComponentSublistWrapper.this.getChildren().add(container);
@@ -191,6 +186,21 @@ final class ComponentSublistWrapper extends VBox implements NoPaddingComponent {
         super.resize(width, height);
         if (getClip() instanceof Region clip)
             clip.resize(width, height);
+    }
+
+    /// Rounds the expanded content clip to the row corners instead of a fixed four-pixel arc.
+    /// Only the last row of a list needs bottom corners; other rows stay square.
+    private void updateContentClipArc() {
+        if (contentClip == null)
+            return;
+        double arc = 0;
+        if (getPseudoClassStates().contains(PseudoClass.getPseudoClass("last"))
+                && getBackground() != null && !getBackground().getFills().isEmpty()) {
+            CornerRadii radii = getBackground().getFills().get(0).getRadii();
+            arc = 2 * Math.max(radii.getBottomLeftHorizontalRadius(), radii.getBottomRightHorizontalRadius());
+        }
+        contentClip.setArcWidth(arc);
+        contentClip.setArcHeight(arc);
     }
 
     /// Keeps dynamic child layout changes reflected in the expanded container height.

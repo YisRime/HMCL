@@ -155,4 +155,40 @@ final class LauncherSettingsStateTest {
     private static JsonObject json(LauncherSettings settings) {
         return JsonParser.parseString(settings.toJson()).getAsJsonObject();
     }
+
+    /// Interface style defaults to the compact design and round-trips explicit selections through the public codec.
+    @Test
+    void persistsExplicitInterfaceStyle() {
+        LauncherSettings settings = new LauncherSettings();
+        assertEquals(UiStyle.DEFAULT, settings.getUiStyleOrDefault());
+        assertFalse(json(settings).has("uiStyle"));
+
+        settings.uiStyleProperty().set(UiStyle.AURORA);
+        assertEquals("AURORA", json(settings).get("uiStyle").getAsString());
+
+        LauncherSettings restored = Objects.requireNonNull(LauncherSettings.fromJson(json(settings)));
+        assertEquals(UiStyle.AURORA, restored.getUiStyleOrDefault());
+        assertEquals("/assets/css/style/aurora.css", UiStyle.stylesheetOf(restored.uiStyleProperty().get()));
+    }
+
+    /// Missing or unknown style names resolve to the compact default instead of failing the load.
+    @Test
+    void fallsBackToDefaultInterfaceStyle() {
+        assertEquals("/assets/css/style/default.css", UiStyle.stylesheetOf(null));
+
+        LauncherSettings unknown = Objects.requireNonNull(LauncherSettings.fromJson(JsonParser.parseString("""
+                {"uiStyle":"MIDNIGHT","futureSetting":{"keep":true}}
+                """).getAsJsonObject()));
+        assertEquals(UiStyle.DEFAULT, unknown.getUiStyleOrDefault());
+        assertEquals("/assets/css/style/default.css", UiStyle.stylesheetOf(unknown.uiStyleProperty().get()));
+        assertTrue(json(unknown).getAsJsonObject("futureSetting").get("keep").getAsBoolean());
+    }
+
+    /// Every selectable style ships the stylesheet its resource path points at.
+    @Test
+    void everyInterfaceStyleShipsItsStylesheet() {
+        for (UiStyle style : UiStyle.values()) {
+            assertNotNull(UiStyle.class.getResource(style.stylesheet()), style.name());
+        }
+    }
 }

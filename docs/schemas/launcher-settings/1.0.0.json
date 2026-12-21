@@ -42,6 +42,18 @@
     "selectedTheme": {
       "$ref": "#/$defs/themeSelection"
     },
+    "uiStyle": {
+      "enum": [
+        "DEFAULT",
+        "AURORA",
+        "MATERIAL3",
+        "MIUIX",
+        "FLUENT",
+        "CUPERTINO",
+        "ADWAITA",
+        "BOOTSTRAP"
+      ]
+    },
     "themeAppearanceOverrides": {
       "type": "array",
       "items": {

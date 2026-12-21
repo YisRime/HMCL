@@ -36,6 +36,7 @@ import javafx.scene.Group;
 import javafx.scene.Node;
 import javafx.scene.input.MouseButton;
 import javafx.scene.input.MouseEvent;
+import javafx.scene.layout.CornerRadii;
 import javafx.scene.layout.Pane;
 import javafx.scene.layout.Region;
 import javafx.scene.layout.StackPane;
@@ -194,10 +195,13 @@ public class JFXRippler extends StackPane {
         Node mask;
         switch (getMaskType()) {
             case RECT:
+                double arc = getMaskArc();
                 mask = new Rectangle(bounds.getMinX() + diffMinX - snappedLeftInset(),
                         bounds.getMinY() + diffMinY - snappedTopInset(),
                         width - 2 * borderWidth,
                         height - 2 * borderWidth); // -0.1 to prevent resizing the anchor pane
+                ((Rectangle) mask).setArcWidth(arc);
+                ((Rectangle) mask).setArcHeight(arc);
                 break;
             case CIRCLE:
                 double radius = Math.min((width / 2) - 2 * borderWidth, (height / 2) - 2 * borderWidth);
@@ -237,6 +241,25 @@ public class JFXRippler extends StackPane {
         double dy = Math.max(centerY, control.getLayoutBounds().getHeight() - centerY);
 
         return (Math.sqrt(dx * dx + dy * dy) / 0.9) + 2;
+    }
+
+    /// Resolves the corner arc diameter used by the rectangular mask.
+    /// An explicit stylesheet value wins; otherwise the control's own background corners are used
+    /// so ripple overlays follow rounded rows without extra declarations.
+    ///
+    /// @return the arc diameter in pixels, or zero for square feedback
+    private double getMaskArc() {
+        double configured = getRipplerMaskArc();
+        if (configured >= 0)
+            return configured;
+        if (control instanceof Region region && region.getBackground() != null
+                && !region.getBackground().getFills().isEmpty()) {
+            CornerRadii radii = region.getBackground().getFills().get(0).getRadii();
+            return 2 * Math.max(radii.getTopLeftHorizontalRadius(),
+                    Math.max(radii.getTopRightHorizontalRadius(),
+                            Math.max(radii.getBottomLeftHorizontalRadius(), radii.getBottomRightHorizontalRadius())));
+        }
+        return 0;
     }
 
     protected void setOverLayBounds(Rectangle overlay) {
@@ -596,6 +619,9 @@ public class JFXRippler extends StackPane {
 
     private void resetClip() {
         this.rippler.resetClip = true;
+        // Rebuild a cached clip immediately so a changed arc is visible before the next press.
+        if (this.rippler.getClip() != null)
+            this.rippler.setClip(getMask());
     }
 
     protected void resetRippler() {
@@ -668,6 +694,39 @@ public class JFXRippler extends StackPane {
 
     public void setRipplerRadius(double radius) {
         ripplerRadiusProperty().set(radius);
+    }
+
+    /// the corner arc diameter used by the rectangular mask, by default derived from the control.
+    /// negative values request derivation from the control's first background fill; zero stays square.
+    private StyleableDoubleProperty ripplerMaskArc;
+
+    /// Returns the rectangular mask arc diameter, initially [Region#USE_COMPUTED_SIZE] for derivation.
+    public double getRipplerMaskArc() {
+        return ripplerMaskArc == null ? Region.USE_COMPUTED_SIZE : ripplerMaskArc.get();
+    }
+
+    /// Returns the property holding the rectangular mask arc diameter.
+    /// Changing it requests a new clip so the overlay follows the supplied corners.
+    public StyleableDoubleProperty ripplerMaskArcProperty() {
+        if (this.ripplerMaskArc == null) {
+            this.ripplerMaskArc = new SimpleStyleableDoubleProperty(
+                    StyleableProperties.RIPPLER_MASK_ARC,
+                    JFXRippler.this,
+                    "ripplerMaskArc",
+                    Region.USE_COMPUTED_SIZE) {
+                /// Resets the cached clip so the new arc takes effect.
+                @Override
+                protected void invalidated() {
+                    resetClip();
+                }
+            };
+        }
+        return this.ripplerMaskArc;
+    }
+
+    /// Sets the rectangular mask arc diameter; negative values derive it from the control.
+    public void setRipplerMaskArc(double arc) {
+        ripplerMaskArcProperty().set(arc);
     }
 
     private static final Color DEFAULT_RIPPLER_FILL = Color.rgb(0, 200, 255);
@@ -828,6 +887,20 @@ public class JFXRippler extends StackPane {
                     }
                 };
 
+        private static final CssMetaData<JFXRippler, Number> RIPPLER_MASK_ARC =
+                new CssMetaData<>("-jfx-rippler-mask-arc",
+                        SizeConverter.getInstance(), Region.USE_COMPUTED_SIZE) {
+                    @Override
+                    public boolean isSettable(JFXRippler control) {
+                        return control.ripplerMaskArc == null || !control.ripplerMaskArc.isBound();
+                    }
+
+                    @Override
+                    public StyleableProperty<Number> getStyleableProperty(JFXRippler control) {
+                        return control.ripplerMaskArcProperty();
+                    }
+                };
+
         private static final List<CssMetaData<? extends Styleable, ?>> STYLEABLES;
 
         static {
@@ -836,6 +909,7 @@ public class JFXRippler extends StackPane {
             Collections.addAll(styleables,
                     RIPPLER_RECENTER,
                     RIPPLER_RADIUS,
+                    RIPPLER_MASK_ARC,
                     RIPPLER_FILL,
                     MASK_TYPE,
                     RIPPLER_DISABLED

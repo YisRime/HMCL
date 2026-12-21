@@ -1,0 +1,10 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (C) 2026 The HMCL Authors
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
+ *
+ * Compact default interface.
+ *
+ * All rules of the original launcher design live in root.css. This file stays
+ * intentionally empty so the default style can be selected exactly like any
+ * other interface style without layering extra rules on top of root.css.
+ */

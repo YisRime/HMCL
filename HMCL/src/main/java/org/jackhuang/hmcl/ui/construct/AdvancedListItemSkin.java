@@ -54,6 +54,7 @@ public class AdvancedListItemSkin extends SkinBase<AdvancedListItem> {
 
         selectionBackground.setMouseTransparent(true);
         getChildren().setAll(selectionBackground, container);
+        item.backgroundProperty().addListener(observable -> updateSelectionShape());
         updateSelectionFill();
         registerChangeListener(skinnable.selectedBackgroundFillProperty(), observable -> updateSelectionFill());
         updateSelection(false);
@@ -63,11 +64,24 @@ public class AdvancedListItemSkin extends SkinBase<AdvancedListItem> {
         updateActionDisabled();
     }
 
-    /// Applies the control's selected background paint without changing animation progress.
-    private void updateSelectionFill() {
+    /// Copies the row background shape so the selection tint follows the style's rounded navigation row.
+    private void updateSelectionShape() {
+        TwoLineListItem item = (TwoLineListItem) container.getContainer();
+        @Nullable Background background = item.getBackground();
+        Insets insets = background == null || background.getFills().isEmpty()
+                ? Insets.EMPTY
+                : background.getFills().get(0).getInsets();
+        CornerRadii radii = background == null || background.getFills().isEmpty()
+                ? CornerRadii.EMPTY
+                : background.getFills().get(0).getRadii();
         @Nullable Paint fill = getSkinnable().getSelectedBackgroundFill();
         selectionBackground.setBackground(fill == null ? null
-                : new Background(new BackgroundFill(fill, CornerRadii.EMPTY, Insets.EMPTY)));
+                : new Background(new BackgroundFill(fill, radii, insets)));
+    }
+
+    /// Applies the control's selected background paint without changing animation progress.
+    private void updateSelectionFill() {
+        updateSelectionShape();
     }
 
     /// Updates selection styling and fades from the displayed opacity when the item is showing.

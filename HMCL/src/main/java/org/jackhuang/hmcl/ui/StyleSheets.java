@@ -3,6 +3,7 @@
 package org.jackhuang.hmcl.ui;
 
 import javafx.beans.binding.Bindings;
+import javafx.beans.property.Property;
 import javafx.collections.FXCollections;
 import javafx.collections.ObservableList;
 import javafx.scene.Scene;
@@ -10,6 +11,7 @@ import javafx.scene.paint.Color;
 import org.glavo.monetfx.Brightness;
 import org.glavo.monetfx.ColorRole;
 import org.glavo.monetfx.ColorScheme;
+import org.jackhuang.hmcl.setting.UiStyle;
 import org.jackhuang.hmcl.theme.ResolvedTheme;
 import org.jackhuang.hmcl.ui.theme.ThemeColorValues;
 import org.jackhuang.hmcl.ui.theme.Themes;
@@ -21,6 +23,8 @@ import java.util.Arrays;
 import java.util.Base64;
 import java.util.Locale;
 
+import static org.jackhuang.hmcl.ui.binding.LauncherSettingsBindings.settings;
+
 /// Builds and attaches the launcher stylesheets from the selected font and theme.
 @NotNullByDefault
 public final class StyleSheets {
@@ -30,6 +34,11 @@ public final class StyleSheets {
     private static final int THEME_STYLE_SHEET_INDEX = 1;
     /// Stylesheet position updated when the resolved brightness changes.
     private static final int BRIGHTNESS_SHEET_INDEX = 2;
+    /// Stylesheet position updated when the selected interface style changes.
+    private static final int UI_STYLE_SHEET_INDEX = 4;
+
+    /// Interface-style property that already owns the shared-list listener, or `null` before the first scene.
+    private static @Nullable Property<@Nullable UiStyle> observedUiStyleProperty;
 
     /// Mutable JavaFX stylesheet list shared by all launcher scenes.
     private static final ObservableList<String> stylesheets;
@@ -39,7 +48,8 @@ public final class StyleSheets {
                 getFontStyleSheet(),
                 getThemeStyleSheet(),
                 getBrightnessStyleSheet(),
-                "/assets/css/root.css"
+                "/assets/css/root.css",
+                UiStyle.DEFAULT.stylesheet()
         };
         stylesheets = FXCollections.observableList(Arrays.asList(array));
 
@@ -113,6 +123,12 @@ public final class StyleSheets {
                 : "/assets/css/brightness-dark.css";
     }
 
+    /// Returns the stylesheet implementing the selected interface design style.
+    private static String getUiStyleSheet() {
+        @Nullable UiStyle style = settings().uiStyleProperty().get();
+        return UiStyle.stylesheetOf(style);
+    }
+
     /// Appends one opaque theme color variable.
     private static void addColor(StringBuilder builder, String name, Color color) {
         builder.append("  ").append(name)
@@ -167,7 +183,28 @@ public final class StyleSheets {
     ///
     /// @param scene scene whose stylesheet list should follow the shared launcher list
     public static void init(Scene scene) {
+        installUiStyleListener();
         Bindings.bindContent(scene.getStylesheets(), stylesheets);
+    }
+
+    /// Attaches the interface-style listener and applies the persisted selection on the FX thread.
+    private static void installUiStyleListener() {
+        Property<@Nullable UiStyle> uiStyle = settings().uiStyleProperty();
+        if (observedUiStyleProperty == uiStyle) {
+            syncUiStyleSheet();
+            return;
+        }
+        observedUiStyleProperty = uiStyle;
+        uiStyle.addListener(o -> syncUiStyleSheet());
+        syncUiStyleSheet();
+    }
+
+    /// Applies the effective interface stylesheet when it differs from the attached one.
+    private static void syncUiStyleSheet() {
+        String stylesheet = getUiStyleSheet();
+        if (!stylesheet.equals(stylesheets.get(UI_STYLE_SHEET_INDEX))) {
+            stylesheets.set(UI_STYLE_SHEET_INDEX, stylesheet);
+        }
     }
 
     /// Prevents instances of this static utility class.

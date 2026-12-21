@@ -248,6 +248,22 @@ public final class LauncherSettings extends JsonSetting implements JsonSchemaSet
         return Objects.requireNonNullElse(selectedTheme.get(), DEFAULT_THEME_REFERENCE);
     }
 
+    // Interface style
+
+    /// The launcher interface design style applied on top of the selected theme.
+    @SerializedName("uiStyle")
+    private final RawPreservingState<@Nullable UiStyle> uiStyle = new RawPreservingState<>(UiStyle.DEFAULT);
+
+    /// Returns the launcher interface design style state and mutation contract.
+    public WritableState<@Nullable UiStyle> uiStyleProperty() {
+        return uiStyle;
+    }
+
+    /// Returns the launcher interface design style, falling back to [#UiStyle.DEFAULT].
+    public UiStyle getUiStyleOrDefault() {
+        return Objects.requireNonNullElse(uiStyle.get(), UiStyle.DEFAULT);
+    }
+
     // Theme appearance overrides
 
     /// Theme appearance setting keys overridden by the launcher.

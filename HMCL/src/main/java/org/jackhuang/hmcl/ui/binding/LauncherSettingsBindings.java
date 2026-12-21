@@ -68,6 +68,8 @@ public final class LauncherSettingsBindings implements AutoCloseable {
     private final ObjectProperty<@Nullable Integer> logLines;
     /// FX view of the persisted selectedTheme setting.
     private final ObjectProperty<@Nullable ThemeReference> selectedTheme;
+    /// FX view of the persisted uiStyle setting.
+    private final ObjectProperty<@Nullable UiStyle> uiStyle;
     /// FX view of the persisted themeBrightnessMode setting.
     private final StringProperty themeBrightnessMode;
     /// FX view of the persisted customThemeColor setting.
@@ -164,6 +166,7 @@ public final class LauncherSettingsBindings implements AutoCloseable {
         commonDirectory = stringProperty(source.commonDirectoryProperty());
         logLines = owned(source.logLinesProperty());
         selectedTheme = owned(source.selectedThemeProperty());
+        uiStyle = owned(source.uiStyleProperty());
         themeBrightnessMode = stringProperty(source.themeBrightnessModeProperty());
         customThemeColor = owned(convert(source.customThemeColorProperty(), LauncherSettingValues::themeColor, value -> value == null ? null : value.name()));
         themeColorType = owned(source.themeColorTypeProperty());
@@ -288,6 +291,11 @@ public final class LauncherSettingsBindings implements AutoCloseable {
     /// Returns the UI-owned selectedTheme binding; edits issue a neutral state command.
     public ObjectProperty<@Nullable ThemeReference> selectedThemeProperty() {
         return selectedTheme;
+    }
+
+    /// Returns the UI-owned uiStyle binding; edits issue a neutral state command.
+    public ObjectProperty<@Nullable UiStyle> uiStyleProperty() {
+        return uiStyle;
     }
 
     /// Returns the UI-owned themeBrightnessMode binding; edits issue a neutral state command.
@@ -473,6 +481,11 @@ public final class LauncherSettingsBindings implements AutoCloseable {
     /// Resolves the selected theme identity without loading or decoding a theme pack.
     public ThemeReference getSelectedThemeOrDefault() {
         return source.getSelectedThemeOrDefault();
+    }
+
+    /// Resolves the selected interface style, falling back to the compact default style.
+    public UiStyle getUiStyleOrDefault() {
+        return source.getUiStyleOrDefault();
     }
 
     /// Resolves the configured common directory through the neutral settings query.

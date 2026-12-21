@@ -18,6 +18,8 @@ import org.jetbrains.annotations.Nullable;
 /// Draws uniform feedback behind the content of [RipplerContainer].
 /// Selection adds a persistent base tint; press takes priority over focus and hover.
 /// Node opacity multiplies the paint's alpha for colors, gradients, and image patterns.
+/// Feedback is inset to the supplied margins so it can follow a row background that does not
+/// cover the whole wrapper, such as a grouped list row separated by gaps.
 /// State changes use a constant linear rate, including interrupted and reversed transitions.
 /// Picking remains rectangular, including transparent corners and zero-opacity idle states.
 /// All operations must occur on the JavaFX application thread.
@@ -46,6 +48,9 @@ final class InteractionLayer extends Region {
 
     /// The feedback corners, with percentages resolved against this region.
     private CornerRadii cornerRadii = CornerRadii.EMPTY;
+
+    /// The feedback margins matching the geometry of the surface it highlights.
+    private Insets insets = Insets.EMPTY;
 
     /// Whether state changes animate, initially taken from the loaded settings.
     private boolean animationEnabled = AnimationUtils.isAnimationEnabled();
@@ -109,9 +114,17 @@ final class InteractionLayer extends Region {
         }
     }
 
-    /// Applies the configured paint and corners.
+    /// Updates the margins without restarting the current transition.
+    void setInsets(Insets value) {
+        if (!insets.equals(value)) {
+            insets = value;
+            updateBackground();
+        }
+    }
+
+    /// Applies the configured paint, corners and margins.
     private void updateBackground() {
-        setBackground(fill == null ? null : new Background(new BackgroundFill(fill, cornerRadii, Insets.EMPTY)));
+        setBackground(fill == null ? null : new Background(new BackgroundFill(fill, cornerRadii, insets)));
     }
 
     /// Registers a settlement callback; null clears it. Registration does not invoke the callback.

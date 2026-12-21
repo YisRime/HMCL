@@ -1,0 +1,742 @@
+/*
+ * SPDX-FileCopyrightText: Copyright (C) 2026 The HMCL Authors
+ * SPDX-License-Identifier: GPL-3.0-or-later WITH AdditionRef-HMCL
+ *
+ * Fluent interface style.
+ *
+ * Microsoft Fluent: small corner radii, crisp strokes, compact density and a selection accent bar.
+ *
+ * Every HMCL interface style follows this same component skeleton, so all
+ * pages keep identical content and structure. A style may change shape,
+ * spacing, density, elevation, strokes, control scale and typography, but
+ * never which components are shown and never colours owned by the theme.
+ */
+
+/*******************************************************************************
+ * Window chrome
+ ******************************************************************************/
+
+.content-background,
+.gray-background {
+    -fx-background-color: -monet-surface;
+}
+
+.jfx-tool-bar {
+    -fx-min-height: 48px;
+    -fx-max-height: 48px;
+    -fx-pref-height: 48px;
+    -fx-padding: 0 8 0 8;
+    -fx-border-color: -monet-outline-variant;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.jfx-tool-bar .jfx-decorator-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
+
+.jfx-tool-bar .jfx-decorator-button {
+    -fx-background-radius: 4px;
+}
+
+.jfx-tool-bar-button {
+    -fx-background-radius: 4px;
+}
+
+.jfx-decorator-title {
+    -fx-font-size: 14px;
+}
+
+.jfx-decorator-drawer {
+    -fx-background-color: -monet-surface-container-low;
+    -fx-background-radius: 0px;
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+}
+
+/*******************************************************************************
+ * Navigation
+ ******************************************************************************/
+
+.advanced-list-box-content {
+    -fx-padding: 8 6 8 6;
+    -fx-spacing: 1;
+}
+
+.advanced-list-item > .rippler-container > .container {
+    -fx-padding: 8 12 8 12;
+    -fx-background-radius: 4px;
+    -fx-background-insets: 0;
+
+}
+
+.advanced-list-item > .rippler-container {
+    -jfx-feedback-radius: 4px;
+    -jfx-feedback-insets: 0;
+}
+
+.advanced-list-item:selected > .rippler-container > .container {
+    -fx-background-color: -monet-secondary-container-transparent-80;
+    -fx-border-color: -monet-primary;
+    -fx-border-width: 0 0 0 3px;
+    -fx-border-radius: 4px;
+}
+
+.advanced-list-item > .rippler-container > .container > .title {
+    -fx-font-size: 13px;
+    -fx-font-weight: normal;
+    -fx-padding: 0 0 0 8;
+}
+
+.advanced-list-item > .rippler-container > .container > .subtitle {
+    -fx-font-size: 10px;
+    -fx-padding: 0 0 0 8;
+}
+
+.game-directory-list-item > .rippler-container > .two-line-list-item {
+    -fx-padding: 7 8 7 10;
+    -fx-background-radius: 4px;
+    -fx-background-insets: 0 4 0 4;
+
+}
+
+.game-directory-list-item > .rippler-container {
+    -jfx-feedback-radius: 4px;
+    -jfx-feedback-insets: 0 4 0 4;
+}
+
+.game-directory-list-item:selected > .rippler-container > .two-line-list-item {
+    -fx-background-color: -monet-secondary-container-transparent-50;
+}
+
+.game-directory-list-item > .rippler-container > .two-line-list-item > .title {
+    -fx-font-size: 13px;
+}
+
+.game-directory-list-item > .rippler-container > .two-line-list-item > .subtitle {
+    -fx-font-size: 10px;
+}
+
+.class-title {
+    -fx-padding: 10 16 4 16;
+}
+
+.class-title > VBox {
+    -fx-border-color: transparent;
+    -fx-border-width: 0;
+}
+
+.class-title Text {
+    -fx-font-size: 11px;
+    -fx-font-weight: normal;
+}
+
+.iconed-item,
+.iconed-menu-item {
+    -jfx-feedback-radius: 4px;
+    -jfx-feedback-insets: 0;
+}
+
+/*******************************************************************************
+ * Cards
+ ******************************************************************************/
+
+.card,
+.card-no-padding,
+.card-non-transparent {
+    -fx-background-color: -monet-surface-container-low;
+    -fx-background-radius: 8px;
+    -fx-padding: 10px;
+    -fx-border-color: -monet-outline-variant;
+    -fx-border-width: 1px;
+    -fx-border-radius: 8px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.10), 8, 0.02, 0, 2);
+}
+
+.card-no-padding {
+    -fx-padding: 0;
+}
+
+.card-non-transparent {
+    -fx-background-color: -monet-surface-container;
+
+}
+
+.card-list {
+    -fx-padding: 10;
+    -fx-spacing: 10;
+}
+
+.installer-item-wrapper {
+    -fx-background-radius: 8px;
+    -fx-padding: 10;
+}
+
+/*******************************************************************************
+ * Option lists
+ ******************************************************************************/
+
+.options-list {
+    -fx-background-color: transparent;
+
+}
+
+.options-list-item {
+    -fx-background-color: -monet-surface;
+    -fx-padding: 8 14 8 14;
+    -fx-font-size: 12px;
+    -fx-background-radius: 0px;
+    -fx-background-insets: 0;
+    -fx-border-color: -monet-outline-variant;
+    -fx-border-width: 0 0 1px 0;
+}
+
+.options-list-item:first {
+    -fx-background-radius: 6px 6px 0 0;
+
+}
+
+.options-list-item:last {
+    -fx-background-radius: 0 0 6px 6px;
+    -fx-border-width: 0;
+}
+
+.options-list-item:first:last {
+    -fx-background-radius: 6px;
+    -fx-border-width: 0;
+}
+
+.options-sublist {
+    -fx-background-color: -monet-surface-container-low;
+    -fx-background-radius: 6px;
+}
+
+.options-sublist .options-list-item {
+    -fx-background-color: transparent;
+
+}
+
+.options-sublist-wrapper > .container {
+    -fx-background-color: transparent;
+    -fx-background-radius: 6px;
+}
+
+/*
+ * The platform list skin tints a whole cell on hover, which is a square strip that
+ * ignores the rounded row inside it. Options lists paint the tint on the row instead,
+ * so hovering keeps the same radius and margins as the row's own background.
+ */
+
+.options-list .list-cell:filled:hover,
+.options-list .list-cell:filled:selected {
+    -fx-background-color: transparent;
+}
+
+.options-list .options-list-item:hover {
+    -fx-background-color: -monet-surface-container-high;
+}
+
+.line-component .line-component-container {
+    -fx-padding: 9 14 9 14;
+}
+
+.line-component > .rippler-container {
+    -jfx-feedback-radius: 0px;
+    -jfx-feedback-insets: 0;
+}
+
+.line-component .title-label {
+    -fx-font-size: 13px;
+    -fx-font-weight: normal;
+}
+
+.line-component .subtitle-label {
+    -fx-font-size: 11px;
+}
+
+.line-component:large-title .title-label {
+    -fx-font-size: 14px;
+}
+
+.md-list-cell {
+    -fx-border-color: -monet-outline-variant;
+    -fx-border-width: 0 0 1px 0;
+    -fx-padding: 10;
+    -fx-background-radius: 4px;
+}
+
+.md-list-cell:last {
+    -fx-border-width: 0;
+}
+
+.md-list-cell:selected {
+    -fx-background-radius: 4px;
+}
+
+.md-list-cell > .rippler-container {
+    -jfx-feedback-radius: 4px;
+    -jfx-feedback-insets: 0;
+}
+
+/*******************************************************************************
+ * Buttons
+ ******************************************************************************/
+
+.jfx-button {
+    -fx-background-radius: 4px;
+    -fx-font-size: 13px;
+}
+
+.jfx-button-raised {
+    -fx-background-radius: 4px;
+    -fx-padding: 6 16 6 16;
+}
+
+.jfx-button-border {
+    -fx-background-radius: 4px;
+    -fx-border-radius: 4px;
+    -fx-border-width: 1px;
+    -fx-padding: 6 14 6 14;
+}
+
+.jfx-button-raised-round {
+    -fx-background-radius: 999px;
+}
+
+.dialog-accept,
+.dialog-cancel {
+    -fx-background-radius: 4px;
+    -fx-padding: 6 16 6 16;
+}
+
+.toggle-icon4,
+.toggle-icon-tiny,
+.announcement-close-button {
+    -fx-background-radius: 4px;
+}
+
+/*
+ * A transparent button has no background fill, so its ripple mask cannot derive a
+ * corner from the background. Declaring the arc keeps press and hover feedback inside
+ * the visible pill or rounded rectangle instead of drawing a square overlay.
+ */
+
+.jfx-button .jfx-rippler,
+.jfx-button-raised .jfx-rippler,
+.launch-pane > .jfx-button > StackPane > .jfx-rippler {
+    -jfx-rippler-mask-arc: 8;
+}
+
+.jfx-tool-bar-button .jfx-rippler,
+.jfx-tool-bar .jfx-options-burger .jfx-rippler,
+.jfx-decorator-button .jfx-rippler {
+    -jfx-rippler-mask-arc: 8;
+}
+
+.toggle-icon4 .jfx-rippler,
+.toggle-icon-tiny .jfx-rippler,
+.announcement-close-button .jfx-rippler {
+    -jfx-rippler-mask-arc: 999;
+}
+
+.launch-pane > .jfx-button {
+    -fx-background-radius: 6px;
+}
+
+.launch-pane > .jfx-button.launch-button {
+    -fx-background-radius: 6px 0 0 6px;
+}
+
+.launch-pane > .jfx-button.menu-button {
+    -fx-background-radius: 0 6px 6px 0;
+}
+
+.menu-container {
+    -fx-padding: 8 12 8 12;
+    -fx-background-radius: 4px;
+}
+
+.popup-menu .rippler-container {
+    -jfx-feedback-radius: 4px;
+    -jfx-feedback-insets: 0;
+}
+
+.line-select-button .menu-container:selected {
+    -fx-background-color: -monet-secondary-container-transparent-50;
+}
+
+.iconed-menu-item .iconed-item-container {
+    -fx-padding: 8 12 8 12;
+}
+
+/*******************************************************************************
+ * Inputs
+ ******************************************************************************/
+
+.jfx-text-field,
+.jfx-password-field,
+.jfx-text-area,
+.jfx-combo-box {
+    -fx-background-radius: 4px;
+    -fx-padding: 8 10 8 10;
+    -fx-font-size: 13px;
+    -fx-border-color: -monet-outline;
+    -fx-border-width: 0 0 1px 0;
+    -fx-border-radius: 4px;
+}
+
+.jfx-text-field:error,
+.jfx-password-field:error,
+.jfx-text-area:error,
+.jfx-combo-box:error {
+    -fx-background-radius: 4px;
+
+}
+
+.jfx-combo-box .text-field {
+    -fx-background-radius: 4px;
+    -fx-padding: 2;
+}
+
+.combo-box-popup .list-view .jfx-list-cell {
+    -fx-padding: 6 10 6 10;
+}
+
+.combo-box-popup .list-view .list-cell:hover > .jfx-rippler > StackPane,
+.combo-box-popup .list-view .list-cell:selected > .jfx-rippler > StackPane {
+    -fx-background-radius: 4px;
+}
+
+.combo-box-popup .list-view .jfx-rippler {
+    -jfx-rippler-mask-arc: 8;
+}
+
+/*******************************************************************************
+ * Selection controls
+ ******************************************************************************/
+
+.jfx-switch {
+    -jfx-size: 30;
+}
+
+.jfx-check-box {
+    -fx-font-size: 13px;
+    -fx-padding: 4 0 4 0;
+    -fx-min-height: 24px;
+}
+
+.jfx-radio-button {
+    -fx-font-size: 13px;
+    -fx-padding: 4 0 4 0;
+    -fx-min-height: 24px;
+}
+
+.toggle-label {
+    -fx-font-size: 13px;
+}
+
+/*******************************************************************************
+ * Progress and sliders
+ ******************************************************************************/
+
+.jfx-progress-bar > .track,
+.jfx-progress-bar > .bar {
+    -fx-background-radius: 0px;
+}
+
+.jfx-progress-bar {
+    -fx-min-height: 4px;
+    -fx-pref-height: 4px;
+    -fx-max-height: 4px;
+}
+
+.memory-status-bar .track {
+    -fx-background-radius: 0px;
+}
+
+.jfx-slider .track {
+    -fx-background-radius: 0px;
+    -fx-pref-height: 4px;
+}
+
+.jfx-slider:vertical .track {
+    -fx-background-radius: 0px;
+    -fx-pref-width: 4px;
+}
+
+.jfx-slider .colored-track {
+    -fx-background-radius: 0px;
+}
+
+.jfx-slider .thumb,
+.jfx-slider:focused .thumb {
+    -fx-background-radius: 999px;
+    -fx-pref-width: 12px;
+    -fx-pref-height: 12px;
+    -fx-background-color: -monet-primary;
+}
+
+.jfx-slider .animated-thumb {
+    -fx-background-radius: 4px;
+    -fx-pref-width: 28px;
+    -fx-pref-height: 28px;
+}
+
+/*******************************************************************************
+ * Lists, tables and trees
+ ******************************************************************************/
+
+.jfx-list-cell,
+.list-cell {
+    -fx-background-radius: 4px;
+    -fx-padding: 4 6 4 6;
+}
+
+.table-row-cell {
+    -fx-background-radius: 0px;
+}
+
+.table-cell {
+    -fx-padding: 7 12 7 12;
+}
+
+.table-view .column-header {
+    -fx-border-width: 0 0 1px 0;
+    -fx-padding: 7 12 7 12;
+}
+
+.table-view .column-header .label {
+    -fx-font-size: 13px;
+    -fx-font-weight: bold;
+}
+
+.tree-cell {
+    -fx-background-radius: 4px;
+    -fx-padding: 5 8 5 8;
+}
+
+.table-view {
+    -fx-background-radius: 8px;
+    -fx-border-radius: 8px;
+}
+
+.tree-view {
+    -fx-background-radius: 8px;
+    -fx-border-radius: 8px;
+}
+
+.jfx-list-cell .jfx-rippler,
+.tree-cell .jfx-rippler,
+.table-row-cell .jfx-rippler {
+    -jfx-rippler-mask-arc: 8;
+}
+
+/*
+ * JavaFX's platform stylesheet paints hover and selection on virtualized rows with
+ * higher specificity than the shared launcher rules. Re-declaring the corners here
+ * keeps those tints inside the rounded row instead of showing square corners.
+ */
+
+.list-cell:filled:hover,
+.list-cell:filled:selected,
+.list-cell:filled:selected:hover,
+.jfx-list-cell:filled:hover,
+.jfx-list-cell:filled:selected,
+.jfx-list-cell:filled:selected:hover {
+    -fx-background-radius: 4px;
+}
+
+.tree-cell:filled:hover,
+.tree-cell:filled:selected,
+.tree-cell:filled:selected:hover {
+    -fx-background-radius: 4px;
+}
+
+.table-row-cell:filled:hover,
+.table-row-cell:filled:selected,
+.table-row-cell:filled:selected:hover {
+    -fx-background-radius: 0px;
+    -fx-border-radius: 0px;
+}
+
+.context-menu .menu-item:focused {
+    -fx-background-radius: 4px;
+}
+
+.jfx-list-view,
+.jfx-list-view-float {
+    -jfx-vertical-gap: 0px;
+}
+
+.image-container {
+    -jfx-corner-radius: 4;
+}
+
+.log-window-list-cell {
+    -fx-background-radius: 2px;
+    -fx-padding: 3 6 3 6;
+}
+
+.addon-changelog {
+    -fx-background-radius: 8px;
+    -fx-padding: 9;
+}
+
+.addon-changelog .html-code-block {
+    -fx-background-radius: 4px;
+}
+
+.jfx-color-picker {
+    -fx-background-radius: 4px;
+    -fx-min-height: 36px;
+}
+
+.jfx-spinner,
+.small-spinner,
+.small-spinner-pane .jfx-spinner {
+    -jfx-radius: 9;
+}
+
+.scroll-bar:vertical {
+    -fx-pref-width: 12px;
+}
+
+.scroll-bar:horizontal {
+    -fx-pref-height: 12px;
+}
+
+.scroll-bar > .increment-button,
+.scroll-bar > .decrement-button {
+    -fx-padding: 0;
+}
+
+.scroll-bar:vertical > .track-background,
+.scroll-bar:horizontal > .track-background {
+    -fx-background-color: transparent;
+}
+
+.scroll-bar:vertical .thumb,
+.scroll-bar:horizontal .thumb {
+    -fx-background-color: -monet-outline-variant;
+    -fx-background-radius: 999px;
+    -fx-background-insets: 3;
+}
+
+/*******************************************************************************
+ * Tabs
+ ******************************************************************************/
+
+.tab-header-background {
+    -fx-background-color: transparent;
+}
+
+.tab-selected-line {
+    -fx-background-color: -monet-primary;
+    -fx-background-radius: 0px;
+    -fx-pref-height: 2px;
+}
+
+.tab-label {
+    -fx-padding: 8 14 8 14;
+    -fx-font-size: 13px;
+    -fx-font-weight: normal;
+}
+
+.jfx-tab-pane .jfx-rippler {
+    -jfx-rippler-mask-arc: 8;
+}
+
+/*******************************************************************************
+ * Dialogs and popups
+ ******************************************************************************/
+
+.jfx-dialog-layout {
+    -fx-background-radius: 8px;
+    -fx-background-color: -monet-surface-container-high;
+    -fx-padding: 18px 18px 14px 18px;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.175), 12, 0.04, 0, 3);
+}
+
+.task-executor-dialog-layout {
+    -fx-background-radius: 8px;
+    -fx-background-color: -monet-surface-container-high;
+    -fx-effect: dropshadow(gaussian, rgba(0, 0, 0, 0.175), 12, 0.04, 0, 3);
+}
+
+.jfx-layout-heading {
+    -fx-padding: 0 0 12 0;
+    -fx-font-size: 19px;
+}
+
+.jfx-layout-body {
+    -fx-padding: 0 0 8 0;
+}
+
+.jfx-popup-container {
+    -fx-background-radius: 8px;
+}
+
+.popup-menu-content {
+    -fx-padding: 6 0 6 0;
+}
+
+.jfx-snackbar-content {
+    -fx-background-radius: 4px;
+}
+
+.date-picker-popup {
+    -fx-background-radius: 8px;
+    -fx-padding: 6;
+}
+
+.date-picker-popup .day-cell {
+    -fx-background-radius: 4px;
+    -fx-border-radius: 4px;
+}
+
+.color-palette,
+.color-palette-region {
+    -fx-background-radius: 8px;
+}
+
+.bubble {
+    -fx-background-radius: 6px;
+}
+
+/*******************************************************************************
+ * Tooltips, chips and hints
+ ******************************************************************************/
+
+.tooltip {
+    -fx-background-radius: 4px;
+    -fx-padding: 6 10 6 10;
+    -fx-font-size: 11px;
+}
+
+.tag {
+    -fx-background-radius: 4px;
+    -fx-padding: 2 8 2 8;
+    -fx-font-size: 11px;
+}
+
+.hint {
+    -fx-background-radius: 4px;
+    -fx-border-radius: 4px;
+    -fx-border-color: -monet-outline-variant;
+    -fx-border-width: 1px;
+    -fx-padding: 10;
+}
+
+.announcement {
+    -fx-padding: 14;
+}
+
+.code-box {
+    -fx-padding: 9;
+    -fx-background-radius: 4px;
+}
+
+.method-title {
+    -fx-font-size: 14px;
+    -fx-font-weight: bold;
+}
